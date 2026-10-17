@@ -1,0 +1,95 @@
+---
+import Site from '../../layouts/Site.astro';
+import { catalog, hasFiles, track } from '../../lib/db';
+
+const { offerings } = await catalog();
+const p = offerings.find((x) => x.slug === Astro.params.slug && x.kind === 'product');
+if (!p) return Astro.rewrite('/404');
+track(Astro.locals, 'view', p.id);
+
+// Each product shows only its own action (REQUIREMENTS §2, §6). Download needs an open date AND a real file,
+// so hardware never shows a Download button by accident.
+const downloadsOpen = p.action === 'download' && p.downloads_at !== null && Date.parse(p.downloads_at) <= Date.now() && (await hasFiles(p.id));
+const action = p.action === 'download' && !downloadsOpen ? 'waitlist' : p.action;
+const ist = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'long', timeStyle: 'short' }) + ' IST';
+const types = { hardware: 'Hardware', software: 'Software', integrated: 'Hardware + software' } as const;
+---
+<Site title={p.name} description={p.summary ?? undefined}>
+  <header class="page-head">
+    <a class="link back" href="/products">Products</a>
+    <h1 data-reveal>{p.name}</h1>
+    {p.summary && <p data-reveal style="--i:1">{p.summary}</p>}
+    <p class="muted" data-reveal style="--i:1">{p.product_type ? types[p.product_type] : 'Product'}</p>
+  </header>
+
+  <div class="board">
+    {p.images.length > 0 && (
+      <div class="gallery span-7">
+        {p.images.map((src, i) => <img src={src} alt={`${p.name}, picture ${i + 1}`} width="1200" height="800" loading={i ? 'lazy' : 'eager'}>)}
+      </div>
+    )}
+    <section class={`tile act ${p.images.length ? 'span-5' : 'span-12'}`} aria-label="Get this product" data-product={p.id} data-name={p.name}>
+      {action === 'enquiry' && <>
+        <p>Interested? Tell us what you need and we’ll get back to you.</p>
+        <a class="btn" href={`/enquiry?offering=${p.slug}`}>Enquire about this product</a>
+      </>}
+      {action === 'waitlist' && <>
+        <p>{p.action === 'download' && p.downloads_at ? `Downloads open on ${ist(p.downloads_at)}. Join the waitlist and we’ll email you.` : 'Not available yet. Join the waitlist and we’ll email you when it is.'}</p>
+        <button class="btn" type="button" data-do="waitlist">Join the waitlist</button>
+      </>}
+      {action === 'download' && <>
+        <p>Log in to download.</p>
+        <button class="btn" type="button" data-do="download">Download</button>
+        <ul class="files" hidden></ul>
+      </>}
+      <p class="status-msg" role="status"></p>
+    </section>
+  </div>
+
+  {p.body && <section class="board section"><div class="tile span-8 prose"><h2 class="h">Details</h2>{p.body.split(/\n{2,}/).map((x) => <p>{x}</p>)}</div></section>}
+</Site>
+
+<script>
+  import { sb, token } from '../../scripts/auth';
+  const box = document.querySelector<HTMLElement>('[data-product]')!;
+  const btn = box.querySelector<HTMLButtonElement>('[data-do]');
+  const msg = box.querySelector<HTMLElement>('.status-msg')!;
+  btn?.addEventListener('click', async () => {
+    const t = await token();
+    if (!sb || !t) { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; return; }
+    btn.disabled = true;
+    const res = await fetch(`/api/${btn.dataset.do}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ offering_id: box.dataset.product }),
+    });
+    const out = await res.json().catch(() => ({}));
+    btn.disabled = false;
+    if (res.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; return; }
+    if (!res.ok) { msg.textContent = out.error ?? 'Something went wrong. Please try again.'; return; }
+    if (btn.dataset.do === 'waitlist') {
+      msg.textContent = out.already ? 'You’re already on the waitlist.' : 'You’re on the waitlist. We’ve sent you a confirmation email.';
+      btn.hidden = true;
+    } else {
+      const list = box.querySelector<HTMLUListElement>('.files')!;
+      list.replaceChildren(...out.files.map((f: { name: string; url: string }) => {
+        const li = document.createElement('li');
+        const a = Object.assign(document.createElement('a'), { href: f.url, textContent: f.name, className: 'link' });
+        li.append(a);
+        return li;
+      }));
+      list.hidden = false;
+      if (out.files.length === 1) location.href = out.files[0].url;
+    }
+  });
+</script>
+
+<style>
+  .back { justify-self: start; }
+  .h { font-size: var(--step-lead); letter-spacing: -0.02em; margin-bottom: 8px; }
+  .gallery { display: grid; gap: var(--gap); }
+  .gallery img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+  .act { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 18px; min-height: 280px; background: var(--field); color: var(--field-ink); }
+  .act p:first-child { font-size: var(--step-lead); line-height: 1.3; }
+  .files { display: grid; gap: 6px; }
+</style>

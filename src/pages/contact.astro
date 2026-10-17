@@ -1,0 +1,45 @@
+---
+import Site from '../layouts/Site.astro';
+import { site, waLink } from '../lib/site';
+const wa = waLink('Hi Promote, I would like to talk about a project.');
+---
+<Site title="Contact" description="Contact Promote by WhatsApp, email or the project enquiry form.">
+  <header class="page-head">
+    <h1 data-reveal>Contact</h1>
+    <p data-reveal style="--i:1">WhatsApp is the quickest way to reach us. Or send an enquiry and we’ll contact you.</p>
+  </header>
+  <div class="board">
+    <div class="tile span-6 big wa-tile" id="whatsapp" data-reveal>
+      <h2>WhatsApp</h2>
+      {wa ? <a class="btn" href={wa} target="_blank" rel="noopener">Chat on WhatsApp</a> : <p class="muted">Our WhatsApp number will be added here (pending).</p>}
+    </div>
+    <div class="tile span-6 big" data-reveal style="--i:1">
+      <h2>Send an enquiry</h2>
+      <a class="btn" href="/enquiry">Tell us about your project</a>
+    </div>
+    <div class="tile span-4" data-reveal style="--i:2">
+      <h3>Email</h3>
+      {site.email ? <a class="link" href={`mailto:${site.email}`}>{site.email}</a> : <p class="muted">Pending</p>}
+    </div>
+    <div class="tile span-4" data-reveal style="--i:3">
+      <h3>Social</h3>
+      {site.social.length ? <ul>{site.social.map((s) => <li><a class="link" href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}</ul> : <p class="muted">Pending</p>}
+    </div>
+    <div class="tile span-4 meet" data-reveal style="--i:4">
+      <h3>Meetings</h3>
+      <p>Calls: at least 24 hours’ notice.</p>
+      <p>In person: at least 36 hours’ notice, Chennai only.</p>
+      <p class="muted">Requested times are confirmed by us personally.</p>
+    </div>
+  </div>
+</Site>
+
+<style>
+  .tile { display: flex; flex-direction: column; gap: 12px; min-height: 200px; }
+  .big { justify-content: space-between; align-items: flex-start; min-height: 300px; }
+  .big h2 { font-size: var(--step-head); }
+  .wa-tile { background: var(--field); color: var(--field-ink); }
+  h3 { font-size: var(--step-lead); letter-spacing: -0.02em; }
+  .meet { background: var(--band); color: var(--band-ink); }
+  .meet .muted { color: var(--band-muted); }
+</style>

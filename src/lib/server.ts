@@ -1,0 +1,48 @@
+import { env } from 'cloudflare:workers';
+
+// Local preview only (npm run local): the captcha check and emails go to the local stand-in instead of
+// Cloudflare and Resend. Never set LOCAL_MOCKS_URL on the live site.
+const mock = env.LOCAL_MOCKS_URL;
+const TURNSTILE_URL = mock ? `${mock}/mock/turnstile` : 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+const RESEND_URL = mock ? `${mock}/mock/email` : 'https://api.resend.com/emails';
+
+// Turnstile: free Cloudflare captcha (REQUIREMENTS: captcha on public forms).
+export async function humanCheck(form: FormData, ip: string) {
+  if (!env.TURNSTILE_SECRET) return false;
+  const body = new FormData();
+  body.set('secret', env.TURNSTILE_SECRET);
+  body.set('response', String(form.get('cf-turnstile-response') ?? ''));
+  body.set('remoteip', ip);
+  const r = await fetch(TURNSTILE_URL, { method: 'POST', body });
+  return Boolean(((await r.json()) as { success?: boolean }).success);
+}
+
+// Rate limits key on a keyed hash, so raw IP addresses are never stored.
+export async function ipHash(ip: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.IP_HASH_SALT || 'dev-salt'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(ip));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join(''); // hex encoding, taste-skill-ignore
+}
+
+export const clientIp = (req: Request) => req.headers.get('cf-connecting-ip') ?? '0.0.0.0';
+
+export const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+
+// App emails go through Resend (REQUIREMENTS §34). Returns false when email isn't set up yet.
+export async function sendEmail(to: string | string[], subject: string, text: string) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
+  const r = await fetch(RESEND_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, text }),
+  });
+  return r.ok;
+}
+
+// Maps database errors raised by submit_* functions to visitor-friendly messages.
+export const dbMessage = (msg = '') =>
+  msg.includes('rate_limited') ? 'Too many submissions from your network. Please try again in an hour.'
+  : msg.includes('too_soon') ? 'That time is too soon. Calls need 24 hours’ notice, in-person meetings 36 hours.'
+  : msg.includes('unknown_offering') ? 'One of the chosen services is no longer available. Please refresh and try again.'
+  : 'Something went wrong on our side. Please try again, or message us on WhatsApp.';

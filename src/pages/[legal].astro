@@ -1,0 +1,28 @@
+---
+// Legal pages must exist publicly (REQUIREMENTS §5). Final text is not approved yet, so none is invented here.
+import Site from '../layouts/Site.astro';
+
+const pages = {
+  privacy: { title: 'Privacy Policy', what: 'how Promote collects, uses and protects your personal data' },
+  terms: { title: 'Terms', what: 'the terms for using this website and Promote’s services' },
+  refunds: { title: 'Refund and Cancellation Policy', what: 'Promote’s general refund and cancellation policy' },
+} as const;
+const page = pages[Astro.params.legal as keyof typeof pages];
+if (!page) return Astro.rewrite('/404');
+---
+<Site title={page.title}>
+  <header class="page-head">
+    <h1>{page.title}</h1>
+    <p>This page will set out {page.what}.</p>
+  </header>
+  <div class="board">
+    <div class="tile span-8 note">
+      <p><strong>Pending approval.</strong> The final text is being prepared and has not been published yet.</p>
+      <p>Questions in the meantime? <a href="/contact">Contact us</a>.</p>
+    </div>
+  </div>
+</Site>
+
+<style>
+  .note { display: grid; gap: 12px; background: var(--field); color: var(--field-ink); }
+</style>

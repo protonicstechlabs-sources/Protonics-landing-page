@@ -1,0 +1,31 @@
+---
+import Site from '../layouts/Site.astro';
+import EnquiryForm from '../components/EnquiryForm.astro';
+import { catalog } from '../lib/db';
+
+const { categories, offerings } = await catalog();
+const selected = Astro.url.searchParams.getAll('offering');
+const picked = offerings.filter((o) => selected.includes(o.slug));
+---
+<Site title="Tell us about your project" description="Send Promote your project details. No login needed.">
+  <div class="board top">
+    <div class="intro span-4">
+      <h1 data-reveal>Tell us about your project</h1>
+      <p data-reveal style="--i:1">{picked.length ? `About: ${picked.map((o) => o.name).join(', ')}.` : 'Three short steps. No login.'} We’ll review it and contact you.</p>
+      <ul data-reveal style="--i:2">
+        <li>Calls need at least 24 hours’ notice.</li>
+        <li>In-person meetings need 36 hours’ notice, Chennai only.</li>
+        <li>Your requested time is confirmed by us personally.</li>
+      </ul>
+    </div>
+    <div class="span-8" data-reveal style="--i:1"><EnquiryForm categories={categories} offerings={offerings} selected={selected} /></div>
+  </div>
+</Site>
+
+<style>
+  .top { padding-top: clamp(32px, 6vw, 96px); }
+  .intro { display: flex; flex-direction: column; gap: 20px; padding: 0 8px; }
+  .intro h1 { font-size: var(--step-head); }
+  .intro ul { display: grid; gap: 10px; }
+  .intro li { padding: 14px 16px; background: var(--surface); }
+</style>

@@ -1,0 +1,44 @@
+---
+import Site from '../../layouts/Site.astro';
+import { catalog } from '../../lib/db';
+
+const { offerings } = await catalog();
+const types = { hardware: 'Hardware', software: 'Software', integrated: 'Integrated' } as const;
+const filter = Astro.url.searchParams.get('type') as keyof typeof types | null;
+const all = offerings.filter((o) => o.kind === 'product');
+const shown = filter && types[filter] ? all.filter((o) => o.product_type === filter) : all;
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download: 'Download' } as const;
+---
+<Site title="Products" description="Promote's technical products: hardware, software, and integrated solutions.">
+  <header class="page-head">
+    <h1 data-reveal>Products</h1>
+    <p data-reveal style="--i:1">Hardware, software, and both working together.</p>
+    {all.length > 0 && <nav class="chips" aria-label="Filter products" data-reveal style="--i:2">
+      <a class="chip" href="/products" aria-current={!filter ? 'page' : undefined}>All</a>
+      {Object.entries(types).map(([k, v]) => <a class="chip" href={`/products?type=${k}`} aria-current={filter === k ? 'page' : undefined}>{v}</a>)}
+    </nav>}
+  </header>
+
+  <div class="board">
+    {shown.length ? shown.map((p, i) => (
+      <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i % 6}`}>
+        <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
+        {p.images[0] && <img class="pimg" src={p.images[0]} alt="" width="640" height="400" loading="lazy">}
+        <h3>{p.name}</h3>
+        {p.summary && <p>{p.summary}</p>}
+        <p class="muted meta">{p.product_type ? types[p.product_type] : 'Product'} · {actionName[p.action]}</p>
+      </a>
+    )) : (
+      <div class="tile empty span-12">
+        <h3>{all.length ? 'No products of this kind yet' : 'Products are coming soon'}</h3>
+        <p class="muted">Want something built for your business in the meantime? <a href="/enquiry">Tell us about your project</a>.</p>
+      </div>
+    )}
+  </div>
+</Site>
+
+<style>
+  .pimg { margin: calc(var(--pad) * -1) calc(var(--pad) * -1) 8px; width: calc(100% + var(--pad) * 2); max-width: none; aspect-ratio: 16 / 10; object-fit: cover; }
+  .meta { margin-top: auto; }
+</style>

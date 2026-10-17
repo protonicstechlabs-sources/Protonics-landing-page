@@ -1,0 +1,52 @@
+---
+import Site from '../../layouts/Site.astro';
+import { catalog, track, work } from '../../lib/db';
+
+const { categories, offerings } = await catalog();
+const o = offerings.find((x) => x.slug === Astro.params.slug && x.kind === 'service');
+if (!o) return Astro.rewrite('/404');
+const cat = categories.find((c) => c.id === o.category_id);
+const related = (await work()).filter((p) => p.offering_id === o.id).slice(0, 3);
+const siblings = offerings.filter((x) => x.category_id === o.category_id && x.id !== o.id && x.kind === 'service').slice(0, 3);
+track(Astro.locals, 'view', o.id);
+---
+<Site title={o.name} description={o.summary ?? undefined}>
+  <header class="page-head">
+    {cat && <a class="link back" href={`/services#${cat.slug}`}>{cat.name}</a>}
+    <h1 data-reveal>{o.name}</h1>
+    {o.summary && <p data-reveal style="--i:1">{o.summary}</p>}
+    <div data-reveal style="--i:2"><a class="btn" href={`/enquiry?offering=${o.slug}`}>Enquire about this service</a></div>
+  </header>
+
+  <div class="board">
+    {o.body && <section class="tile span-7 prose" aria-label="What it is"><h2 class="h">What it is, in simple words</h2>{o.body.split(/\n{2,}/).map((p) => <p>{p}</p>)}</section>}
+    {o.benefits.length > 0 && (
+      <section class={`tile benefits-tile ${o.body ? 'span-5' : 'span-12'}`} aria-labelledby="ben">
+        <h2 class="h" id="ben">How it helps your business</h2>
+        <ul>{o.benefits.map((b, i) => <li data-reveal style={`--i:${i}`}>{b}</li>)}</ul>
+      </section>
+    )}
+  </div>
+
+  {related.length > 0 && (
+    <section class="section" aria-labelledby="rel">
+      <div class="section-head"><h2 id="rel">Related work</h2></div>
+      <div class="board">{related.map((p) => <a class="tile go-tile span-4" href={`/work/${p.slug}`}><h3>{p.title}</h3></a>)}</div>
+    </section>
+  )}
+
+  {siblings.length > 0 && (
+    <section class="section" aria-labelledby="more">
+      <div class="section-head"><h2 id="more">Often combined with</h2></div>
+      <div class="board">{siblings.map((s) => <a class="tile go-tile span-4" href={`/services/${s.slug}`}><h3>{s.name}</h3>{s.summary && <p>{s.summary}</p>}</a>)}</div>
+    </section>
+  )}
+</Site>
+
+<style>
+  .back { justify-self: start; }
+  .h { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 16px; }
+  .benefits-tile { background: var(--field); color: var(--field-ink); }
+  .benefits-tile ul { display: grid; gap: 8px; }
+  .benefits-tile li { background: var(--bg); color: var(--ink); padding: 16px 18px; font-size: var(--step-lead); line-height: 1.25; letter-spacing: -0.01em; }
+</style>

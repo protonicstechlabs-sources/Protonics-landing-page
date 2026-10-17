@@ -1,0 +1,18 @@
+{
+  "name": "promote-web",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Public settings. Secrets (SUPABASE_SERVICE_ROLE_KEY, TURNSTILE_SECRET, RESEND_API_KEY, IP_HASH_SALT)
+  // are set with `npx wrangler secret put <NAME>`, never written here.
+  "vars": {
+    "SUPABASE_URL": "",
+    "SUPABASE_ANON_KEY": "",
+    "TURNSTILE_SITE_KEY": "",
+    "EMAIL_FROM": "",
+    "BUSINESS_EMAIL": "",
+    "WHATSAPP_NUMBER": "",
+    "SOCIAL_LINKS": ""
+  },
+  // Local preview only (npm run local): reads .dev.vars.local. Never deployed.
+  "env": { "local": {} }
+}

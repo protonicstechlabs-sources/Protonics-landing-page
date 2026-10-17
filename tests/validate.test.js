@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { istToIso, parseEnquiry, parseReview, safeNext } from '../src/lib/validate';
+
+const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
+const ist = (hoursAhead) => {
+  // datetime-local string in IST, hoursAhead from now
+  const d = new Date(Date.now() + hoursAhead * 3600e3 + 5.5 * 3600e3);
+  return d.toISOString().slice(0, 16);
+};
+const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', flexible_window: 'evenings' };
+
+describe('enquiry form', () => {
+  it('accepts a valid enquiry with several services', () => {
+    const id = '10000000-0000-4000-8000-000000000001';
+    const r = parseEnquiry(fd({ ...base, offering_ids: [id, id.replace(/1$/, '2')] }));
+    expect(r.ok).toBe(true);
+    expect(r.data.offering_ids).toHaveLength(2);
+    expect(r.data.email).toBe('meena@example.com');
+  });
+  it('needs a name, a valid email and phone', () => {
+    const r = parseEnquiry(fd({ ...base, name: ' ', email: 'x', phone: '12' }));
+    expect(Object.keys(r.errors).sort()).toEqual(['email', 'name', 'phone']);
+  });
+  it('needs a time or a flexible window', () => {
+    expect(parseEnquiry(fd({ ...base, flexible_window: '' })).errors.flexible_window).toBeTruthy();
+  });
+  it('enforces 24h notice for calls and 36h for in-person', () => {
+    expect(parseEnquiry(fd({ ...base, preferred_at: ist(20) })).errors.preferred_at).toMatch(/24 hours/);
+    expect(parseEnquiry(fd({ ...base, preferred_at: ist(30) })).ok).toBe(true);
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'in_person', preferred_at: ist(30) })).errors.preferred_at).toMatch(/36 hours/);
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'in_person', preferred_at: ist(40) })).ok).toBe(true);
+  });
+  it('reads the picked time as IST', () => {
+    expect(istToIso('2026-11-02T10:00')).toBe('2026-11-02T04:30:00.000Z');
+  });
+});
+
+describe('review form', () => {
+  it('accepts name, email, 1-5 stars and feedback', () => {
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great' })).ok).toBe(true);
+  });
+  it('rejects ratings outside 1-5', () => {
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '6', body: 'x' })).errors.rating).toBeTruthy();
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '0', body: 'x' })).errors.rating).toBeTruthy();
+  });
+});
+
+describe('login redirect', () => {
+  it('only returns visitors to pages on this site', () => {
+    expect(safeNext('/products/cam')).toBe('/products/cam');
+    expect(safeNext('//evil.com')).toBe('/');
+    expect(safeNext('https://evil.com')).toBe('/');
+    expect(safeNext('/\\evil.com')).toBe('/');
+    expect(safeNext(null)).toBe('/');
+  });
+});

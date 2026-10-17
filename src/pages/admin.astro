@@ -1,0 +1,98 @@
+---
+// Private admin portal (REQUIREMENTS §3, §14). Not linked from the public site; every rule is enforced by the
+// database (row-level security), so this page only decides what to show.
+import '../styles/global.css';
+import { site } from '../lib/site';
+Astro.response.headers.set('x-robots-tag', 'noindex');
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Promote admin</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;700&display=swap" rel="stylesheet">
+  <script is:inline>try { const t = localStorage.getItem('promote-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+</head>
+<body>
+  <main class="admin" id="main">
+    {!site.supabaseUrl ? (
+      <div class="gate form"><h1>Promote admin</h1><p class="form-error">The admin portal is not connected to the database yet. See docs/SETUP.md.</p></div>
+    ) : (
+      <>
+        <div class="gate form" data-view="password" hidden>
+          <h1>Promote admin</h1>
+          <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+          <form data-form="password" novalidate>
+            <div class="field"><label for="a-email">Email</label><input id="a-email" name="email" type="email" autocomplete="username" required></div>
+            <div class="field"><label for="a-pass">Password</label><input id="a-pass" name="password" type="password" autocomplete="current-password" required></div>
+            <button class="btn" type="submit">Continue</button>
+          </form>
+        </div>
+        <div class="gate form" data-view="code" hidden>
+          <h1>Check your email</h1>
+          <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+          <form data-form="code" novalidate>
+            <p>We’ve emailed a sign-in code to <strong data-email></strong>.</p>
+            <div class="field"><label for="a-code">Code</label><input id="a-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
+            <div class="row"><button class="btn" type="submit">Sign in</button><button class="btn btn--quiet" type="button" data-restart>Start again</button></div>
+          </form>
+        </div>
+        <div class="shell" data-view="shell" hidden>
+          <header class="abar">
+            <strong class="brand"><span class="logo-slot" aria-hidden="true">P</span>Admin</strong>
+            <nav class="tabs" aria-label="Admin areas" data-tabs></nav>
+            <span class="who muted" data-who></span>
+            <button class="btn btn--quiet" type="button" data-logout>Log out</button>
+          </header>
+          <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+          <section class="panel" data-panel aria-live="polite"></section>
+        </div>
+      </>
+    )}
+  </main>
+  <script>import '../scripts/admin';</script>
+</body>
+</html>
+
+<style is:global>
+  .admin { padding: var(--margin); min-height: 100svh; }
+  .gate { max-width: 440px; margin: clamp(32px, 12vh, 140px) auto 0; }
+  .gate h1 { font-size: var(--step-head); }
+  .gate form, .admin .stack { display: grid; gap: 16px; }
+  .admin .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .abar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px; }
+  .abar .brand { display: flex; align-items: center; gap: 10px; font-size: var(--step-lead); }
+  .logo-slot { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: var(--step-small); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+  .who { margin-left: auto; font-size: var(--step-small); }
+  .item.row > .btn:last-child { margin-left: auto; }
+  .panel { display: grid; gap: var(--gap); margin-top: 8px; }
+  .panel h2 { font-size: var(--step-lead); letter-spacing: -0.02em; }
+  .item { background: var(--surface); padding: var(--pad); display: grid; gap: 10px; }
+  .urgent { background: var(--danger); color: var(--bg); padding: 2px 10px; border-radius: 999px; font-weight: 500; font-size: var(--step-small); }
+  .item dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+  .item dt { color: var(--muted); }
+  .item dd { overflow-wrap: anywhere; white-space: pre-line; }
+  .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--bg); font-size: var(--step-small); font-weight: 500; }
+  .admin select.inline { min-height: 44px; padding: 0 12px; border: 0; background: var(--bg); }
+  .perm { border-collapse: collapse; width: 100%; }
+  .perm th, .perm td { padding: 8px 6px; text-align: center; border-bottom: 1px solid var(--surface-2); }
+  .perm th:first-child, .perm td:first-child { text-align: left; }
+  .perm input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .scroll { overflow-x: auto; }
+  .admin .field input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
+  .admin .check { display: flex; gap: 10px; align-items: center; font-weight: 500; }
+  @media (max-width: 900px) {
+    .tabs { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+    .tabs .chip { flex: none; }
+    .item dl { grid-template-columns: 1fr; gap: 0; }
+    .item dd { margin-bottom: 8px; }
+    .perm th, .perm td { padding: 6px 2px; font-size: var(--step-small); }
+  }
+</style>

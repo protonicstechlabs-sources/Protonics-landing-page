@@ -1,0 +1,47 @@
+---
+import Site from '../../layouts/Site.astro';
+import { catalog } from '../../lib/db';
+
+const { categories, offerings } = await catalog();
+const groups = categories
+  .filter((c) => c.kind === 'service')
+  .map((c) => ({ ...c, items: offerings.filter((o) => o.category_id === c.id && o.kind === 'service') }))
+  .filter((g) => g.items.length);
+// Services added later without a category still show up (REQUIREMENTS §2: no code change for new offerings).
+const loose = offerings.filter((o) => o.kind === 'service' && !categories.some((c) => c.id === o.category_id));
+if (loose.length) groups.push({ id: 'other', kind: 'service', slug: 'other', name: 'More services', summary: null, sort: 99, items: loose });
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+---
+<Site title="Services" description="AI agents and automation, websites and apps, design, branding and growth for small businesses.">
+  <header class="page-head">
+    <h1 data-reveal>Services</h1>
+    <p data-reveal style="--i:1">Start with one thing or combine them. Every project begins with a conversation about your business.</p>
+  </header>
+
+  {groups.map((g, gi) => (
+    <section class="group" id={g.slug} aria-labelledby={`g-${g.slug}`}>
+      <div class="section-head"><h2 id={`g-${g.slug}`} data-reveal>{g.name}</h2>{g.summary && <p data-reveal style="--i:1">{g.summary}</p>}</div>
+      <div class="board">
+        {g.items.map((o, i) => (
+          <a class={`tile go-tile ${i === 0 && gi === 0 ? 'span-8 lead' : i % 3 === 0 ? 'span-6' : i % 3 === 1 ? 'span-6' : 'span-4'}`} href={`/services/${o.slug}`} data-reveal style={`--i:${i}`}>
+            <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
+            <h3>{o.name}</h3>
+            {o.summary && <p>{o.summary}</p>}
+          </a>
+        ))}
+        {g.items.length % 2 === 1 && (
+          <a class="tile ask span-4" href={`/enquiry`} data-reveal><span>Not sure what you need?</span><strong>Tell us about your project</strong></a>
+        )}
+      </div>
+    </section>
+  ))}
+</Site>
+
+<style>
+  .group + .group { padding-top: clamp(72px, 9vw, 140px); }
+  .lead { background: var(--field); color: var(--field-ink); min-height: 320px; }
+  .lead:hover { background: var(--field); }
+  .ask { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: var(--band); color: var(--band-ink); text-decoration: none; min-height: 240px; transition: transform 250ms var(--ease-out); }
+  .ask strong { font-size: var(--step-lead); letter-spacing: -0.02em; }
+  .ask:hover { transform: translateY(-3px); }
+</style>

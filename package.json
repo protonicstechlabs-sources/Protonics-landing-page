@@ -1,0 +1,23 @@
+{
+  "name": "promote-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "vitest run",
+    "seed": "node --env-file=.dev.vars scripts/seed.mjs",
+    "local": "node scripts/local-preview.mjs"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^14.4.0",
+    "@supabase/supabase-js": "^2.118.0",
+    "astro": "^7.4.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.10",
+    "vitest": "^5.0.5",
+    "wrangler": "^4.151.0"
+  }
+}

@@ -1,0 +1,16 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+# Cloudflare's published Turnstile TEST keys (always pass); replace with real keys in production.
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+IP_HASH_SALT=change-me-to-a-long-random-string
+# From Supabase > Project settings > API
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+# From Resend (optional until email is set up)
+RESEND_API_KEY=
+EMAIL_FROM=
+# Pending business details
+BUSINESS_EMAIL=
+WHATSAPP_NUMBER=
+SOCIAL_LINKS=

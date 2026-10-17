@@ -1,0 +1,55 @@
+---
+import Site from '../../layouts/Site.astro';
+import ReviewForm from '../../components/ReviewForm.astro';
+import { catalog, reviews, work } from '../../lib/db';
+import { stars } from '../../lib/stars';
+
+const posts = await work();
+const p = posts.find((x) => x.slug === Astro.params.slug);
+if (!p) return Astro.rewrite('/404');
+const [{ offerings }, approved] = await Promise.all([catalog(), reviews()]);
+const linked = offerings.find((o) => o.id === p.offering_id);
+const mine = approved.filter((r) => r.work_post_id === p.id);
+const labelName = { client: 'Client', verified: 'Verified user', public: 'Public' } as const;
+---
+<Site title={p.title} description={p.body.slice(0, 160)}>
+  <header class="page-head">
+    <a class="link back" href="/work">Our work</a>
+    <h1 data-reveal>{p.title}</h1>
+    <p data-reveal style="--i:1">{p.body}</p>
+    {linked && <a class="link" href={`/${linked.kind === 'product' ? 'products' : 'services'}/${linked.slug}`} data-reveal style="--i:2">{linked.name}</a>}
+  </header>
+
+  {p.images.length > 0 && (
+    <div class="pics">
+      {p.images.map((src, i) => <img src={src} alt={`${p.title}, picture ${i + 1}`} width="1200" height="800" loading={i ? 'lazy' : 'eager'}>)}
+    </div>
+  )}
+
+  <section class="section board" aria-labelledby="rv">
+    <div class="span-12 section-head" style="padding-inline:8px"><h2 id="rv">Reviews for this work</h2></div>
+    {mine.map((r) => (
+      <figure class="tile span-4 rv">
+        <p class="stars-ro"><Fragment set:html={stars(r.rating)} /></p>
+        <blockquote><p>{r.body}</p></blockquote>
+        <figcaption><strong>{r.name}</strong> <span class="muted">· {labelName[r.label]}</span></figcaption>
+      </figure>
+    ))}
+    <div class="span-8"><ReviewForm workPostId={p.id} /></div>
+    <div class="tile span-4 cta">
+      <p>Want something like this for your business?</p>
+      <a class="btn" href={`/enquiry${linked ? `?offering=${linked.slug}` : ''}`}>Tell us about your project</a>
+    </div>
+  </section>
+</Site>
+
+<style>
+  .back { justify-self: start; }
+  .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--gap); padding: 0 var(--margin); }
+  .pics img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+  .rv { margin: 0; display: grid; gap: 12px; }
+  .rv blockquote { margin: 0; }
+  .stars-ro { color: var(--accent); }
+  .cta { display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; background: var(--band); color: var(--band-ink); }
+  .cta .btn { align-self: flex-start; background: var(--band-ink); color: var(--band); }
+</style>

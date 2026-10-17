@@ -1,0 +1,14 @@
+---
+import Site from '../layouts/Site.astro';
+---
+<Site title="Page not found">
+  <header class="page-head">
+    <h1>This page doesn’t exist</h1>
+    <p>It may have moved, or the link may be wrong.</p>
+    <div class="row"><a class="btn" href="/">Go to the homepage</a><a class="btn btn--quiet" href="/enquiry">Tell us about your project</a></div>
+  </header>
+</Site>
+
+<style>
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+</style>

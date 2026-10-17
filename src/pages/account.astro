@@ -1,0 +1,46 @@
+---
+// Customer account: who is signed in, their waitlists, log out. No project portal (REQUIREMENTS §9).
+import Site from '../layouts/Site.astro';
+---
+<Site title="Your account">
+  <header class="page-head">
+    <h1 data-who>Your account</h1>
+    <p class="muted" data-email></p>
+  </header>
+  <div class="board">
+    <section class="tile span-8" aria-labelledby="wl">
+      <h2 id="wl" class="h">Your waitlists</h2>
+      <ul class="list" data-list><li class="muted">Loading…</li></ul>
+    </section>
+    <div class="tile span-4 side">
+      <p>Project updates, proposals and approvals happen with us on WhatsApp.</p>
+      <a class="btn btn--quiet" href="/login?logout=1">Log out</a>
+    </div>
+  </div>
+</Site>
+
+<script>
+  import { sb } from '../scripts/auth';
+  const list = document.querySelector<HTMLUListElement>('[data-list]')!;
+  const { data } = (await sb?.auth.getUser()) ?? { data: { user: null } };
+  if (!sb || !data.user) {
+    location.replace('/login?next=/account');
+  } else {
+    const u = data.user;
+    document.querySelector('[data-who]')!.textContent = u.user_metadata?.name || u.user_metadata?.full_name || 'Your account';
+    document.querySelector('[data-email]')!.textContent = u.email ?? '';
+    const { data: rows } = await sb.from('waitlist').select('created_at, offerings(name, slug)').eq('user_id', u.id);
+    list.replaceChildren(...(rows?.length ? rows : [null]).map((r: any) => {
+      const li = document.createElement('li');
+      if (!r) { li.textContent = 'You haven’t joined any waitlists.'; li.className = 'muted'; return li; }
+      li.append(Object.assign(document.createElement('a'), { href: `/products/${r.offerings.slug}`, textContent: r.offerings.name, className: 'link' }));
+      return li;
+    }));
+  }
+</script>
+
+<style>
+  .h { font-size: var(--step-lead); letter-spacing: -0.02em; margin-bottom: 16px; }
+  .list { display: grid; gap: 8px; }
+  .side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 20px; min-height: 220px; }
+</style>

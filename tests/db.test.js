@@ -1,0 +1,346 @@
+// Runs the real migrations in an in-process Postgres (PGlite) with Supabase's auth stand-ins,
+// then checks the row-level security rules from REQUIREMENTS as each kind of user.
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+const dir = new URL('../supabase/migrations/', import.meta.url);
+const ids = {
+  founder: '00000000-0000-0000-0000-000000000001',
+  cofounder: '00000000-0000-0000-0000-000000000002',
+  employee: '00000000-0000-0000-0000-000000000003',
+  customer: '00000000-0000-0000-0000-000000000004',
+};
+let db;
+
+// Mimic Supabase: anon/authenticated get table grants by default, so RLS must do the protecting.
+const SUPABASE_STUB = `
+  create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+  create schema auth;
+  create table auth.users (id uuid primary key, email text, created_at timestamptz not null default now() - interval '1 day');
+  create function auth.jwt() returns jsonb language sql stable as
+    $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+  create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt() ->> 'sub')::uuid $$;
+  create schema storage;
+  create table storage.buckets (id text primary key, name text, public boolean);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+  alter table storage.objects enable row level security;
+  grant usage on schema public, auth, storage to anon, authenticated, service_role;
+  grant all on storage.objects to anon, authenticated;
+  grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+`;
+
+// Each test user has one signed-in session, verified with password + code (seeded in beforeAll).
+const session = (who) => ids[who]?.replace(/^0/, '5');
+const amr = (method, ago = 0) => [{ method, timestamp: Math.floor(Date.now() / 1000) - ago }];
+
+async function as(who, sql, params, claims = {}) {
+  const role = who === 'anon' ? 'anon' : who === 'service' ? 'service_role' : 'authenticated';
+  const jwt = ids[who] ? JSON.stringify({ sub: ids[who], session_id: session(who), ...claims }) : '';
+  return db.transaction(async (tx) => {
+    await tx.exec(`set local role ${role}`);
+    await tx.query(`select set_config('request.jwt.claims', $1, true)`, [jwt]);
+    return tx.query(sql, params);
+  });
+}
+const fails = (p) => p.then(() => { throw new Error('expected failure'); }, (e) => e.message);
+
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(SUPABASE_STUB);
+  for (const f of readdirSync(dir).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  await db.exec(`
+    insert into auth.users (id, email) values ('${ids.founder}', 'f@promote.test'), ('${ids.cofounder}', 'c@promote.test'),
+      ('${ids.employee}', 'e@promote.test'), ('${ids.customer}', 'cust@example.com');
+    insert into staff (user_id, role, name) values
+      ('${ids.founder}', 'founder', 'F'), ('${ids.cofounder}', 'cofounder', 'C'), ('${ids.employee}', 'employee', 'E');
+    insert into logins (user_id, session_id) select id, ('5' || substr(id::text, 2))::uuid from auth.users;
+    insert into offerings (id, kind, slug, name, publish_at) values
+      ('10000000-0000-0000-0000-000000000001', 'service', 'live-svc', 'Live', now() - interval '1 day'),
+      ('10000000-0000-0000-0000-000000000002', 'service', 'draft-svc', 'Draft', null),
+      ('10000000-0000-0000-0000-000000000003', 'service', 'later-svc', 'Scheduled', now() + interval '1 day');
+    insert into offerings (id, kind, slug, name, product_type, action, publish_at) values
+      ('10000000-0000-0000-0000-000000000004', 'product', 'cam', 'Camera kit', 'hardware', 'waitlist', now() - interval '1 day');
+    insert into reviews (name, email, rating, body, status) values
+      ('Asha', 'asha@example.com', 5, 'Good', 'approved'), ('Ravi', 'ravi@example.com', 4, 'Pending one', 'pending');
+  `);
+});
+
+const enquiry = (extra = {}) => JSON.stringify({
+  name: 'Meena', email: 'meena@example.com', phone: '+91 98765 43210', meeting_type: 'call',
+  flexible_window: 'weekday evenings', offering_ids: ['10000000-0000-0000-0000-000000000001'], ...extra,
+});
+
+describe('public visitor', () => {
+  it('sees only live catalog rows (drafts and scheduled stay hidden)', async () => {
+    const { rows } = await as('anon', 'select slug from offerings order by slug');
+    expect(rows.map((r) => r.slug)).toEqual(['cam', 'live-svc']);
+  });
+  it('cannot read enquiries, reviews or history directly', async () => {
+    for (const t of ['enquiries', 'reviews', 'audit_log', 'staff']) {
+      expect(await fails(as('anon', `select * from ${t}`))).toMatch(/permission denied/);
+    }
+  });
+  it('sees approved reviews only, and never an email address', async () => {
+    const { rows, fields } = await as('anon', 'select * from public_reviews');
+    expect(rows.map((r) => r.name)).toEqual(['Asha']);
+    expect(fields.map((f) => f.name)).not.toContain('email');
+  });
+  it('cannot call the submit functions (only the server can, after the captcha)', async () => {
+    expect(await fails(as('anon', `select submit_enquiry($1, 'x')`, [enquiry()]))).toMatch(/permission denied/);
+  });
+});
+
+describe('enquiry submission (server)', () => {
+  it('stores a valid enquiry', async () => {
+    const { rows } = await as('service', `select submit_enquiry($1, 'ip-a') as id`, [enquiry()]);
+    expect(rows[0].id).toBeTruthy();
+  });
+  it('stores the urgent flag (off unless ticked)', async () => {
+    const id = (await as('service', `select submit_enquiry($1, 'ip-u') as id`, [enquiry({ urgent: true })])).rows[0].id;
+    const plain = (await as('service', `select submit_enquiry($1, 'ip-u') as id`, [enquiry()])).rows[0].id;
+    const { rows } = await db.query(`select id, urgent from enquiries where id in ($1, $2)`, [id, plain]);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.urgent]))).toEqual({ [id]: true, [plain]: false });
+  });
+  it('urgent alerts go to active founder and co-founder only, and only the server can look them up', async () => {
+    const { rows } = await as('service', 'select founder_emails() as e');
+    expect(rows.map((r) => r.e).sort()).toEqual(['c@promote.test', 'f@promote.test']);
+    expect(await fails(as('anon', 'select founder_emails()'))).toMatch(/permission denied/);
+    expect(await fails(as('founder', 'select founder_emails()'))).toMatch(/permission denied/);
+  });
+  it('rejects a call less than 24 hours away and in-person less than 36 hours away', async () => {
+    const soon = new Date(Date.now() + 20 * 3600e3).toISOString();
+    const mid = new Date(Date.now() + 30 * 3600e3).toISOString();
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-b')`, [enquiry({ preferred_at: soon })]))).toMatch(/too_soon/);
+    await as('service', `select submit_enquiry($1, 'ip-b')`, [enquiry({ preferred_at: mid })]);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-b')`, [enquiry({ preferred_at: mid, meeting_type: 'in_person' })]))).toMatch(/too_soon/);
+  });
+  it('rejects draft or unknown services', async () => {
+    const e = enquiry({ offering_ids: ['10000000-0000-0000-0000-000000000002'] });
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-c')`, [e]))).toMatch(/unknown_offering/);
+  });
+  it('rate-limits one address to 5 per hour', async () => {
+    for (let i = 0; i < 5; i++) await as('service', `select submit_enquiry($1, 'ip-d')`, [enquiry()]);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-d')`, [enquiry()]))).toMatch(/rate_limited/);
+  });
+  it('rejects a bad email at the database too', async () => {
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-e')`, [enquiry({ email: 'nope' })]))).toMatch(/check/);
+  });
+});
+
+describe('staff permissions', () => {
+  it('employee can moderate reviews by default, and it is recorded with who did it', async () => {
+    const r = await as('employee', `update reviews set status = 'approved' where name = 'Ravi' returning moderated_by`);
+    expect(r.rows[0].moderated_by).toBe(ids.employee);
+    const { rows } = await as('founder', `select actor, detail from audit_log where entity = 'reviews' order by id desc limit 1`);
+    expect(rows[0].actor).toBe(ids.employee);
+    expect(rows[0].detail.status).toBe('approved');
+  });
+  it('employee cannot publish, see enquiries or read history', async () => {
+    expect((await as('employee', `update offerings set publish_at = now() where slug = 'draft-svc' returning id`)).rows).toHaveLength(0);
+    expect((await as('employee', 'select * from enquiries')).rows).toHaveLength(0);
+    expect((await as('employee', 'select * from audit_log')).rows).toHaveLength(0);
+  });
+  it('employee with catalog:edit can edit a draft but still not publish it', async () => {
+    await db.query(`update staff set perms = perms || '{catalog:edit}' where user_id = $1`, [ids.employee]);
+    const r = await as('employee', `update offerings set summary = 'x' where slug = 'draft-svc' returning id`);
+    expect(r.rows).toHaveLength(1);
+    expect(await fails(as('employee', `update offerings set publish_at = now() where slug = 'draft-svc'`))).toMatch(/not_allowed_to_publish/);
+  });
+  it('co-founder can publish but cannot delete catalog items; founder can delete', async () => {
+    await as('cofounder', `update offerings set publish_at = now() where slug = 'later-svc'`);
+    expect((await as('cofounder', `delete from offerings where slug = 'draft-svc' returning id`)).rows).toHaveLength(0);
+    expect((await as('founder', `delete from offerings where slug = 'draft-svc' returning id`)).rows).toHaveLength(1);
+  });
+  it('a deactivated employee loses access', async () => {
+    await db.query(`update staff set active = false where user_id = $1`, [ids.employee]);
+    expect((await as('employee', 'select * from reviews')).rows).toHaveLength(0);
+    await db.query(`update staff set active = true where user_id = $1`, [ids.employee]);
+  });
+  it('a customer has no staff access', async () => {
+    expect((await as('customer', 'select * from enquiries')).rows).toHaveLength(0);
+    expect((await as('customer', `update offerings set name = 'x' returning id`)).rows).toHaveLength(0);
+  });
+});
+
+describe('waitlist', () => {
+  it('a signed-in customer can join a waitlist product, once', async () => {
+    await as('customer', `insert into waitlist (offering_id) values ('10000000-0000-0000-0000-000000000004')`);
+    expect(await fails(as('customer', `insert into waitlist (offering_id) values ('10000000-0000-0000-0000-000000000004')`))).toMatch(/duplicate/);
+  });
+  it('cannot join a service (no waitlist action) or sign someone else up', async () => {
+    expect(await fails(as('customer', `insert into waitlist (offering_id) values ('10000000-0000-0000-0000-000000000001')`))).toMatch(/row-level security/);
+    expect(await fails(as('customer', `insert into waitlist (user_id, offering_id) values ('${ids.founder}', '10000000-0000-0000-0000-000000000004')`))).toMatch(/row-level security/);
+  });
+  it('anonymous visitors cannot join', async () => {
+    expect(await fails(as('anon', `insert into waitlist (offering_id) values ('10000000-0000-0000-0000-000000000004')`))).toMatch(/permission denied|row-level/);
+  });
+  it('a password-only customer session (code not entered) cannot join; a Google session can', async () => {
+    await db.query(`delete from waitlist where user_id = $1`, [ids.customer]);
+    const sql = `insert into waitlist (offering_id) values ('10000000-0000-0000-0000-000000000004')`;
+    const other = '70000000-0000-0000-0000-000000000001';
+    expect(await fails(as('customer', sql, [], { session_id: other, amr: amr('password') }))).toMatch(/row-level security/);
+    await as('customer', sql, [], { session_id: other, amr: amr('oauth') });
+  });
+});
+
+describe('customer sign-in (code on every login)', () => {
+  const S = (n) => `80000000-0000-0000-0000-00000000000${n}`;
+  const ok = (who, fn, claims) => as(who, `select ${fn} as ok`, [], claims).then((r) => r.rows[0].ok);
+  const NEW = '00000000-0000-0000-0000-0000000000a1';
+  beforeAll(() => db.query(`insert into auth.users (id, created_at) values ('${NEW}', now())`));
+
+  it('password then code verifies the code session for customer actions', async () => {
+    expect(await ok('customer', 'begin_login()', { session_id: S(1), amr: amr('password') })).toBe(true);
+    expect(await ok('customer', 'finish_login()', { session_id: S(2), amr: amr('otp') })).toBe(true);
+    expect(await ok('customer', 'customer_ok()', { session_id: S(2) })).toBe(true);
+    expect(await ok('customer', 'customer_ok()', { session_id: S(1) })).toBe(false);
+  });
+  it('a code alone (no password first) does not log an existing customer in', async () => {
+    expect(await ok('customer', 'finish_login()', { session_id: S(3), amr: amr('otp') })).toBe(false);
+  });
+  it('a brand-new sign-up is logged in by its sign-up code', async () => {
+    const r = await db.transaction(async (tx) => {
+      await tx.exec('set local role authenticated');
+      await tx.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: NEW, session_id: S(4), amr: amr('otp') })]);
+      const done = (await tx.query('select finish_login() as ok')).rows[0].ok;
+      return { done, can: (await tx.query('select customer_ok() as c')).rows[0].c };
+    });
+    expect(r).toEqual({ done: true, can: true });
+  });
+  it('a customer verified session never gives staff rights', async () => {
+    expect(await ok('customer', 'is_staff()', { session_id: S(2) })).toBe(false);
+  });
+});
+
+describe('admin sign-in (password, then emailed code)', () => {
+  const S1 = '60000000-0000-0000-0000-000000000001';
+  const S2 = '60000000-0000-0000-0000-000000000002';
+  const S3 = '60000000-0000-0000-0000-000000000003';
+  const pw = (sid, ago) => ({ session_id: sid, amr: amr('password', ago) });
+  const code = (sid) => ({ session_id: sid, amr: amr('otp') });
+  const ok = (who, fn, claims) => as(who, `select ${fn} as ok`, [], claims).then((r) => r.rows[0].ok);
+
+  it('a password-only session has no staff rights', async () => {
+    expect((await as('founder', 'select * from enquiries', [], pw(S1))).rows).toHaveLength(0);
+  });
+  it('an emailed code without the password step first is refused', async () => {
+    expect(await ok('founder', 'finish_admin_login()', code(S1))).toBe(false);
+    expect(await ok('founder', `has_perm('enquiries', 'view')`, code(S1))).toBe(false);
+  });
+  it('password, then code within 10 minutes, unlocks only the code session, once', async () => {
+    expect(await ok('founder', 'begin_admin_login()', pw(S2))).toBe(true);
+    expect(await ok('founder', 'finish_admin_login()', code(S3))).toBe(true);
+    expect(await ok('founder', `has_perm('enquiries', 'view')`, { session_id: S3 })).toBe(true);
+    expect(await ok('founder', `has_perm('enquiries', 'view')`, { session_id: S2 })).toBe(false);
+    expect(await ok('founder', 'finish_admin_login()', code(S1))).toBe(false);
+  });
+  it('a stale password login, a customer, or a deactivated employee cannot start', async () => {
+    expect(await ok('founder', 'begin_admin_login()', pw(S1, 900))).toBe(false);
+    expect(await ok('customer', 'begin_admin_login()', pw(S1))).toBe(false);
+    await db.query(`update staff set active = false where user_id = $1`, [ids.employee]);
+    expect(await ok('employee', 'begin_admin_login()', pw(S1))).toBe(false);
+    await db.query(`update staff set active = true where user_id = $1`, [ids.employee]);
+  });
+  it('a verified session expires after 12 hours', async () => {
+    await db.query(`update logins set at = now() - interval '13 hours' where session_id = $1`, [S3]);
+    expect(await ok('founder', 'is_staff()', { session_id: S3 })).toBe(false);
+  });
+  it('nobody reads or writes the login table directly', async () => {
+    expect(await fails(as('founder', 'select * from logins'))).toMatch(/permission denied/);
+    expect(await fails(as('founder', `insert into logins (user_id, session_id) values ($1, $2)`, [ids.founder, S1]))).toMatch(/permission denied/);
+  });
+});
+
+describe('admin portal rules', () => {
+  const post = (slug) => as('founder', `insert into work_posts (slug, title, body) values ($1, 'T', 'B') returning id`, [slug]).then((r) => r.rows[0].id);
+
+  it('employee cannot create a published or scheduled item, or open downloads', async () => {
+    await db.query(`update staff set perms = perms || '{work:add,work:edit,catalog:add}' where user_id = $1`, [ids.employee]);
+    expect(await fails(as('employee', `insert into work_posts (slug, title, body, publish_at) values ('e1', 'T', 'B', now() + interval '1 day')`))).toMatch(/row-level security|not_allowed/);
+    expect(await fails(as('employee', `insert into offerings (kind, slug, name, product_type, action, downloads_at) values ('product', 'e2', 'P', 'software', 'download', now())`))).toMatch(/not_allowed_to_publish/);
+    expect((await as('employee', `insert into work_posts (slug, title, body) values ('e3', 'T', 'B') returning id`)).rows).toHaveLength(1);
+  });
+  it('employee cannot edit a live or scheduled item (that would change the public site)', async () => {
+    expect(await fails(as('employee', `update offerings set summary = 'x' where slug = 'live-svc'`))).toMatch(/not_allowed_to_publish/);
+    await as('founder', `update offerings set publish_at = now() + interval '1 day' where slug = 'later-svc'`);
+    expect(await fails(as('employee', `update offerings set summary = 'x' where slug = 'later-svc'`))).toMatch(/not_allowed_to_publish/);
+  });
+  it('employee with delete rights can delete a draft but not take down a live post', async () => {
+    await db.query(`update staff set perms = perms || '{work:delete}' where user_id = $1`, [ids.employee]);
+    const live = await post('live-post');
+    await as('founder', `update work_posts set publish_at = now() where id = $1`, [live]);
+    expect((await as('employee', `delete from work_posts where id = $1 returning id`, [live])).rows).toHaveLength(0);
+    expect((await as('employee', `delete from work_posts where id = $1 returning id`, [await post('draft-post')])).rows).toHaveLength(1);
+  });
+  it('co-founder can schedule, open downloads and delete Our Work posts, but not catalog items', async () => {
+    const r = await as('cofounder', `update offerings set action = 'download', product_type = 'software', downloads_at = now() + interval '2 days' where slug = 'cam' returning id`);
+    expect(r.rows).toHaveLength(1);
+    expect((await as('cofounder', `delete from work_posts where slug = 'live-post' returning id`)).rows).toHaveLength(1);
+    expect((await as('cofounder', `delete from offerings where slug = 'cam' returning id`)).rows).toHaveLength(0);
+  });
+  it('enquiry status changes need enquiries:edit and are recorded in history', async () => {
+    const { rows: [e] } = await as('service', `select id from enquiries limit 1`);
+    expect((await as('employee', `update enquiries set status = 'contacted' where id = $1 returning id`, [e.id])).rows).toHaveLength(0);
+    await as('cofounder', `update enquiries set status = 'contacted' where id = $1`, [e.id]);
+    const { rows } = await as('founder', `select actor, detail from audit_log where entity = 'enquiries' order by id desc limit 1`);
+    expect(rows[0]).toEqual({ actor: ids.cofounder, detail: { status: 'contacted' } });
+  });
+  it('review moderation sets status and label; without approve permission nothing changes', async () => {
+    const r = await as('cofounder', `update reviews set status = 'rejected', label = 'client' where name = 'Asha' returning label`);
+    expect(r.rows[0].label).toBe('client');
+    await db.query(`update staff set perms = array_remove(perms, 'reviews:approve') where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `update reviews set status = 'approved' returning id`)).rows).toHaveLength(0);
+    await db.query(`update staff set perms = perms || '{reviews:approve}' where user_id = $1`, [ids.employee]);
+  });
+});
+
+describe('employees', () => {
+  const E2 = '00000000-0000-0000-0000-000000000005';
+  beforeAll(() => db.query(`insert into auth.users (id) values ('${E2}')`));
+
+  it('co-founder adds an employee, sets permissions and deactivates them; it is in history', async () => {
+    await as('cofounder', `insert into staff (user_id, role, name, perms) values ($1, 'employee', 'New', '{enquiries:view}')`, [E2]);
+    await as('cofounder', `update staff set perms = '{enquiries:view,enquiries:edit}', active = false where user_id = $1`, [E2]);
+    const { rows } = await as('founder', `select action, actor, detail from audit_log where entity = 'staff' and entity_id = $1 order by id`, [E2]);
+    expect(rows.map((r) => [r.action, r.actor])).toEqual([['insert', ids.cofounder], ['update', ids.cofounder]]);
+    expect(rows[1].detail).toEqual({ perms: ['enquiries:view', 'enquiries:edit'], active: false });
+  });
+  it('nobody can create a co-founder, change the founder, promote an employee or delete staff', async () => {
+    expect(await fails(as('founder', `insert into staff (user_id, role, name) values ($1, 'cofounder', 'X')`, [ids.customer]))).toMatch(/row-level security/);
+    expect((await as('cofounder', `update staff set active = false where user_id = $1 returning user_id`, [ids.founder])).rows).toHaveLength(0);
+    expect(await fails(as('cofounder', `update staff set role = 'founder' where user_id = $1`, [E2]))).toMatch(/row-level security/);
+    expect((await as('founder', `delete from staff where user_id = $1 returning user_id`, [E2])).rows).toHaveLength(0);
+  });
+  it('an employee given employees:manage still cannot change their own row', async () => {
+    await db.query(`update staff set perms = perms || '{employees:manage}' where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `update staff set perms = '{history:view}' where user_id = $1 returning user_id`, [ids.employee])).rows).toHaveLength(0);
+    await db.query(`update staff set perms = array_remove(perms, 'employees:manage') where user_id = $1`, [ids.employee]);
+  });
+  it('an employee without employees:manage cannot add staff', async () => {
+    expect(await fails(as('employee', `insert into staff (user_id, role, name) values ($1, 'employee', 'X')`, [ids.customer]))).toMatch(/row-level security/);
+  });
+});
+
+describe('product files', () => {
+  const upload = (who, name) => as(who, `insert into storage.objects (bucket_id, name) values ('downloads', $1) returning id`, [name]);
+
+  it('the downloads bucket is created private', async () => {
+    expect((await db.query(`select public from storage.buckets where id = 'downloads'`)).rows).toEqual([{ public: false }]);
+  });
+  it('staff with catalog:edit upload to the private bucket; customers and visitors cannot', async () => {
+    expect((await upload('founder', 'p/a.zip')).rows).toHaveLength(1);
+    expect(await fails(upload('customer', 'p/b.zip'))).toMatch(/row-level security/);
+    expect(await fails(upload('anon', 'p/c.zip'))).toMatch(/row-level security/);
+    expect((await as('customer', `select * from storage.objects`)).rows).toHaveLength(0);
+  });
+  it('employee can attach a file to a draft product but not to a live one', async () => {
+    await db.query(`insert into offerings (id, kind, slug, name, product_type, action) values ('10000000-0000-0000-0000-000000000009', 'product', 'app', 'App', 'software', 'download')`);
+    const add = (id, path) => as('employee', `insert into offering_files (offering_id, name, storage_path) values ($1, 'f.zip', $2) returning id`, [id, path]);
+    expect((await add('10000000-0000-0000-0000-000000000009', 'p/1.zip')).rows).toHaveLength(1);
+    expect(await fails(add('10000000-0000-0000-0000-000000000004', 'p/2.zip'))).toMatch(/row-level security/);
+  });
+});

@@ -1,0 +1,136 @@
+---
+// Project enquiry (REQUIREMENTS §7–8). No login. Service choices come from the live catalog.
+import type { Category, Offering } from '../lib/db';
+import { site, waLink } from '../lib/site';
+
+interface Props { categories: Category[]; offerings: Offering[]; selected?: string[] }
+const { categories, offerings, selected = [] } = Astro.props;
+const groups = categories
+  .map((c) => ({ ...c, items: offerings.filter((o) => o.category_id === c.id) }))
+  .filter((g) => g.items.length);
+const wa = waLink();
+---
+<form class="form enq" action="/api/enquiry" method="post" novalidate data-api>
+  <div class="progress" aria-hidden="true"><span class="on"></span><span></span><span></span></div>
+  <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
+  <noscript><p class="form-error">This form needs JavaScript turned on. You can also {wa ? <a href={wa}>message us on WhatsApp</a> : 'contact us'}.</p></noscript>
+
+  <fieldset data-step>
+    <legend>About you</legend>
+    <div class="field"><label for="f-name">Your name <span class="req">(required)</span></label><input id="f-name" name="name" autocomplete="name" required maxlength="120"></div>
+    <div class="field"><label for="f-biz">Business name</label><input id="f-biz" name="business" autocomplete="organization" maxlength="160"></div>
+    <div class="field"><label for="f-email">Email <span class="req">(required)</span></label><input id="f-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+    <div class="field"><label for="f-phone">Phone <span class="req">(required)</span></label><input id="f-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20"></div>
+  </fieldset>
+
+  <fieldset data-step>
+    <legend>What you need</legend>
+    <div class="field field--full">
+      <span class="label" id="svc-label">Services or products <span class="req">(pick any that fit)</span></span>
+      {groups.map((g) => (
+        <div class="svc-group" role="group" aria-label={g.name}>
+          <span class="help">{g.name}</span>
+          <div class="chips">
+            {g.items.map((o) => (
+              <label class="chip"><input type="checkbox" name="offering_ids" value={o.id} checked={selected.includes(o.slug)}>{o.name}</label>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+    <div class="field field--full"><label for="f-desc">Describe the problem or what you need</label><textarea id="f-desc" name="description" maxlength="4000"></textarea></div>
+    <div class="field field--full">
+      <label class="check"><input type="checkbox" name="urgent" aria-describedby="urgent-help"> This is urgent</label>
+      <span class="help" id="urgent-help">Only for emergencies, like something of yours that has stopped working. Urgent requests alert the founders straight away.</span>
+    </div>
+  </fieldset>
+
+  <fieldset data-step>
+    <legend>Meeting</legend>
+    <div class="field field--full">
+      <span class="label" id="type-label">Preferred meeting type</span>
+      <div class="chips" role="radiogroup" aria-labelledby="type-label">
+        <label class="chip"><input type="radio" name="meeting_type" value="call" checked>Call</label>
+        <label class="chip"><input type="radio" name="meeting_type" value="in_person">In person (Chennai only)</label>
+      </div>
+      <span class="help" id="type-help">Calls need at least 24 hours’ notice.</span>
+    </div>
+    <div class="field"><label for="f-at">Preferred date and time (IST)</label><input id="f-at" name="preferred_at" type="datetime-local"><span class="help">We confirm the time with you personally.</span></div>
+    <div class="field"><label for="f-win">Or a time window that suits you</label><input id="f-win" name="flexible_window" placeholder="e.g. weekday evenings" maxlength="200"></div>
+    <div class="field field--full"><label for="f-ref">How did you hear about Promote? <span class="req">(optional)</span></label><input id="f-ref" name="referral" maxlength="200"></div>
+    {site.turnstileSiteKey && <div class="field field--full"><div class="cf-turnstile" data-sitekey={site.turnstileSiteKey} data-theme="auto"></div></div>}
+  </fieldset>
+
+  <div class="form-ok" data-ok hidden tabindex="-1">
+    <h3>Thanks! We’ll review this and contact you.</h3>
+    <p class="muted">Ideas, scope and price are shared with you on WhatsApp after we talk.</p>
+  </div>
+
+  <div class="form-nav">
+    <button class="btn btn--quiet" type="button" data-back hidden>Back</button>
+    <button class="btn" type="button" data-next>Next</button>
+    <button class="btn" type="submit">Send enquiry</button>
+  </div>
+</form>
+{site.turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+
+<script>
+  import { apiForm } from '../scripts/api-form';
+
+  const form = document.querySelector<HTMLFormElement>('form.enq')!;
+  const steps = [...form.querySelectorAll<HTMLFieldSetElement>('[data-step]')];
+  const bars = form.querySelectorAll('.progress span');
+  const back = form.querySelector<HTMLButtonElement>('[data-back]')!;
+  const next = form.querySelector<HTMLButtonElement>('[data-next]')!;
+  const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  let at = 0;
+  const show = (i: number, focus = true) => {
+    at = i;
+    steps.forEach((s, j) => (s.hidden = j !== i));
+    bars.forEach((b, j) => b.classList.toggle('on', j <= i));
+    back.hidden = i === 0;
+    next.hidden = i === steps.length - 1;
+    submit.hidden = i !== steps.length - 1;
+    if (focus) steps[i].querySelector<HTMLElement>('input, textarea')?.focus();
+  };
+  show(0, false);
+  next.addEventListener('click', () => {
+    const bad = [...steps[at].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.checkValidity());
+    if (bad) return bad.reportValidity();
+    show(at + 1);
+  });
+  back.addEventListener('click', () => show(at - 1));
+  form.addEventListener('invalid-fields', (e) => {
+    const first = (e as CustomEvent<HTMLElement | null>).detail;
+    const i = steps.findIndex((s) => first && s.contains(first));
+    if (i >= 0) show(i, false);
+  });
+  form.querySelectorAll<HTMLInputElement>('[name="meeting_type"]').forEach((r) =>
+    r.addEventListener('change', () => {
+      form.querySelector('#type-help')!.textContent = r.value === 'in_person'
+        ? 'In-person meetings need at least 36 hours’ notice, and are only in Chennai.'
+        : 'Calls need at least 24 hours’ notice.';
+    }),
+  );
+  apiForm(form, () => {
+    steps.forEach((s) => (s.hidden = true));
+    form.querySelector<HTMLElement>('.form-nav')!.hidden = true;
+    form.querySelector<HTMLElement>('.progress')!.hidden = true;
+    const ok = form.querySelector<HTMLElement>('[data-ok]')!;
+    ok.hidden = false;
+    ok.focus();
+  });
+</script>
+
+<style is:global>
+  .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .progress span { height: 6px; background: var(--surface-2); transition: background-color 300ms; }
+  .progress span.on { background: var(--accent); }
+  .svc-group { display: grid; gap: 6px; margin-top: 10px; }
+  .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .form-nav { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+  .form-nav [data-back] { margin-right: auto; }
+  .js .form-nav [type="submit"][hidden], .form-nav [hidden] { display: none; }
+  html:not(.js) .form-nav [data-next], html:not(.js) .form-nav [data-back] { display: none; }
+</style>

@@ -1,0 +1,73 @@
+import { createClient } from '@supabase/supabase-js';
+import { env } from 'cloudflare:workers';
+import seed from '../../supabase/seed.json';
+
+export type Category = { id: string; kind: string; slug: string; name: string; summary: string | null; sort: number };
+export type Offering = {
+  id: string; kind: 'service' | 'product'; category_id: string | null; slug: string; name: string; summary: string | null;
+  body: string | null; benefits: string[]; product_type: 'hardware' | 'software' | 'integrated' | null;
+  action: 'enquiry' | 'waitlist' | 'download'; images: string[]; featured: boolean; sort: number; downloads_at: string | null;
+};
+export type WorkPost = { id: string; slug: string; title: string; body: string; images: string[]; offering_id: string | null; featured: boolean };
+export type Review = { id: string; name: string; rating: number; body: string; label: 'client' | 'verified' | 'public'; work_post_id: string | null; offering_id: string | null; created_at: string };
+
+export const configured = Boolean(env.SUPABASE_URL && env.SUPABASE_ANON_KEY);
+const opts = { auth: { persistSession: false, autoRefreshToken: false } };
+export const publicDb = () => createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, opts);
+export const serverDb = () => createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, opts);
+export const userDb = (token: string) =>
+  createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, { ...opts, global: { headers: { Authorization: `Bearer ${token}` } } });
+
+// Without a database (local dev, first deploy) the site shows the confirmed services from seed.json.
+const fallback = {
+  categories: seed.categories.map((c) => ({ ...c, id: c.slug })) as Category[],
+  offerings: seed.offerings.map((o) => ({
+    ...o, id: o.slug, kind: 'service', category_id: o.category, body: null, product_type: null, action: 'enquiry',
+    images: [], featured: Boolean(o.featured), downloads_at: null,
+  })) as Offering[],
+};
+
+const must = <T>(r: { data: T | null; error: unknown }) => { if (r.error) throw r.error; return r.data as T; };
+
+export async function catalog() {
+  if (!configured) return fallback;
+  const db = publicDb();
+  const [categories, offerings] = await Promise.all([
+    db.from('categories').select('*').order('sort').then(must<Category[]>),
+    db.from('offerings').select('*').order('sort').then(must<Offering[]>),
+  ]);
+  return { categories, offerings };
+}
+
+export async function work(): Promise<WorkPost[]> {
+  if (!configured) return [];
+  return publicDb().from('work_posts').select('*').order('publish_at', { ascending: false }).then(must<WorkPost[]>);
+}
+
+export async function reviews(): Promise<Review[]> {
+  if (!configured) return [];
+  return publicDb().from('public_reviews').select('*').order('created_at', { ascending: false }).then(must<Review[]>);
+}
+
+export async function hasFiles(offeringId: string) {
+  if (!configured) return false;
+  const { count } = await serverDb().from('offering_files').select('id', { count: 'exact', head: true }).eq('offering_id', offeringId);
+  return Boolean(count);
+}
+
+// Analytics: most-viewed services, popular products (REQUIREMENTS §30). Never blocks the page.
+export function track(locals: App.Locals, kind: 'view' | 'enquiry' | 'waitlist' | 'download', offeringId?: string) {
+  if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const p = serverDb().from('events').insert({ kind, offering_id: offeringId ?? null }).then(() => {});
+  locals.cfContext?.waitUntil(p);
+}
+
+// The signed-in customer behind a request, only if that session finished password + code, or used Google (DECISIONS D7).
+export async function verifiedCustomer(request: Request) {
+  const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
+  if (!token) return null;
+  const { data } = await serverDb().auth.getUser(token);
+  if (!data.user) return null;
+  const { data: ok } = await userDb(token).rpc('customer_ok');
+  return ok ? { user: data.user, token } : null;
+}
