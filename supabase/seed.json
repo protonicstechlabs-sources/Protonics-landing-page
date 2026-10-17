@@ -1,5 +1,5 @@
 {
-  "_note": "Service names and order are confirmed (REQUIREMENTS §2). Summaries and benefits are DRAFT copy for Promote to approve or replace in /admin. No products or work posts yet: their details are pending.",
+  "_note": "Service names and order are confirmed (REQUIREMENTS §2). Summaries and benefits are DRAFT copy for Protonics Tech Labs to approve or replace in /admin. No products or work posts yet: their details are pending.",
   "categories": [
     { "slug": "ai-automation", "kind": "service", "sort": 1, "name": "AI agents and business automation", "summary": "Software that answers customers and handles repeat work for you." },
     { "slug": "websites-apps", "kind": "service", "sort": 2, "name": "Websites and applications", "summary": "Websites, desktop apps and mobile apps built around your business." },

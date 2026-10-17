@@ -4,7 +4,7 @@ import { z } from 'astro/zod';
 const text = (max: number) => z.string().trim().max(max);
 const email = z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'Enter a valid email address.');
 
-// The form's datetime-local value has no time zone; Promote schedules in IST (REQUIREMENTS §11).
+// The form's datetime-local value has no time zone; Protonics schedules in IST (REQUIREMENTS §11).
 export const istToIso = (local: string) => (local ? new Date(`${local}:00+05:30`).toISOString() : '');
 
 export const NOTICE_HOURS = { call: 24, in_person: 36 } as const;
@@ -82,9 +82,9 @@ export function enquiryEmails(e: { name: string; business: string; email: string
   const meeting = `${e.meeting_type === 'in_person' ? 'In person (Chennai)' : 'Call'}, ${when}`;
   return {
     thanks: {
-      subject: 'Thanks for contacting Promote',
-      text: `Hi ${e.name},\n\nThank you for reaching out to Promote. We've received your request and will review it, then contact you.\n\n`
-        + `Your preferred meeting: ${meeting}. We confirm meeting times with you personally.\n\nPromote\nthepromote.in`,
+      subject: 'Thanks for contacting Protonics Tech Labs',
+      text: `Hi ${e.name},\n\nThank you for reaching out to Protonics Tech Labs. We've received your request and will review it, then contact you.\n\n`
+        + `Your preferred meeting: ${meeting}. We confirm meeting times with you personally.\n\nProtonics Tech Labs`,
     },
     urgent: {
       subject: `URGENT enquiry from ${e.name}${e.business ? ` (${e.business})` : ''}`,

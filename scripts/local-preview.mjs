@@ -434,7 +434,7 @@ createServer(async (req, res) => {
   const vars = {
     SUPABASE_URL: `http://localhost:${PORT}`, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
     LOCAL_MOCKS_URL: `http://localhost:${PORT}`, TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET: 'local-preview',
-    RESEND_API_KEY: 'local-preview', EMAIL_FROM: 'Promote <hello@localhost>', IP_HASH_SALT: 'local-preview',
+    RESEND_API_KEY: 'local-preview', EMAIL_FROM: 'Protonics <hello@localhost>', IP_HASH_SALT: 'local-preview',
     BUSINESS_EMAIL: '', WHATSAPP_NUMBER: '', SOCIAL_LINKS: '',
   };
   writeFileSync(`${ROOT}.dev.vars.local`, '# Written by npm run local. Local stand-in values only, no real keys.\n'

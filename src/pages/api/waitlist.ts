@@ -21,7 +21,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     locals.cfContext?.waitUntil(sendEmail(
       auth.user.email,
       `You're on the waitlist for ${product.name}`,
-      `Thanks for joining the waitlist for ${product.name}.\n\nWe'll email you when it becomes available.\n\n${new URL(`/products/${product.slug}`, url)}\n\nPromote`,
+      `Thanks for joining the waitlist for ${product.name}.\n\nWe'll email you when it becomes available.\n\n${new URL(`/products/${product.slug}`, url)}\n\nProtonics Tech Labs`,
     ));
   }
   return json({ ok: true });

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 
 // Business contact details are pending (REQUIREMENTS §37). Set them as Worker variables, never guess them.
 export const site = {
-  name: 'Promote',
+  name: 'Protonics Tech Labs',
   tagline: 'Helping businesses grow through technology.',
   email: env.BUSINESS_EMAIL || '',
   whatsapp: (env.WHATSAPP_NUMBER || '').replace(/\D/g, ''),

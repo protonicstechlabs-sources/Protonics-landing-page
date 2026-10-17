@@ -9,7 +9,7 @@ const labels = { client: 'Client', verified: 'Verified user', public: 'Public' }
 const filter = Astro.url.searchParams.get('label') as keyof typeof labels | null;
 const shown = filter && labels[filter] ? all.filter((r) => r.label === filter) : all;
 ---
-<Site title="Reviews" description="What clients and users say about Promote. Only approved reviews are shown.">
+<Site title="Reviews" description="What clients and users say about Protonics Tech Labs. Only approved reviews are shown.">
   <header class="page-head">
     <h1 data-reveal>Reviews</h1>
     <p data-reveal style="--i:1">Only approved reviews are shown. Email addresses are never shown.</p>

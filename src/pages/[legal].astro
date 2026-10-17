@@ -3,9 +3,9 @@
 import Site from '../layouts/Site.astro';
 
 const pages = {
-  privacy: { title: 'Privacy Policy', what: 'how Promote collects, uses and protects your personal data' },
-  terms: { title: 'Terms', what: 'the terms for using this website and Promote’s services' },
-  refunds: { title: 'Refund and Cancellation Policy', what: 'Promote’s general refund and cancellation policy' },
+  privacy: { title: 'Privacy Policy', what: 'how Protonics Tech Labs collects, uses and protects your personal data' },
+  terms: { title: 'Terms', what: 'the terms for using this website and the services of Protonics Tech Labs' },
+  refunds: { title: 'Refund and Cancellation Policy', what: 'the general refund and cancellation policy of Protonics Tech Labs' },
 } as const;
 const page = pages[Astro.params.legal as keyof typeof pages];
 if (!page) return Astro.rewrite('/404');

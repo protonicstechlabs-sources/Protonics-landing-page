@@ -7,7 +7,7 @@ const { categories, offerings } = await catalog();
 const selected = Astro.url.searchParams.getAll('offering');
 const picked = offerings.filter((o) => selected.includes(o.slug));
 ---
-<Site title="Tell us about your project" description="Send Promote your project details. No login needed.">
+<Site title="Tell us about your project" description="Send Protonics Tech Labs your project details. No login needed.">
   <div class="board top">
     <div class="intro span-4">
       <h1 data-reveal>Tell us about your project</h1>

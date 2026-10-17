@@ -1,4 +1,4 @@
--- Promote core schema: catalog, work, enquiries, reviews, waitlists, staff permissions, audit history.
+-- Protonics Tech Labs core schema: catalog, work, enquiries, reviews, waitlists, staff permissions, audit history.
 -- Every table has row-level security. Supabase grants table access to anon/authenticated by default,
 -- so RLS (not grants) is the real lock; grants below are tightened as a second lock.
 

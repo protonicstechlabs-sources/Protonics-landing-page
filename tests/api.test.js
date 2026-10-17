@@ -27,7 +27,7 @@ async function send(fields) {
     flexible_window: 'weekday evenings', offering_ids: SVC, 'cf-turnstile-response': 'token', ...fields };
   for (const [k, v] of Object.entries(all)) form.append(k, v);
   const pending = [];
-  const res = await POST({ request: new Request('https://thepromote.in/api/enquiry', { method: 'POST', body: form }),
+  const res = await POST({ request: new Request('https://protonics.co.in/api/enquiry', { method: 'POST', body: form }),
     locals: { cfContext: { waitUntil: (p) => pending.push(p) } } });
   await Promise.all(pending);
   return { status: res.status, out: await res.json(), emails: calls.filter((c) => c.url.includes('resend')).map((c) => c.body) };
@@ -40,7 +40,7 @@ describe('enquiry endpoint', () => {
     expect(calls.find((c) => c.url.includes('submit_enquiry')).body.p).toMatchObject({ name: 'Meena', urgent: false, offering_ids: [SVC] });
     expect(emails).toHaveLength(1);
     expect(emails[0].to).toBe('meena@example.com');
-    expect(emails[0].text).toMatch(/Thank you for reaching out to Promote/);
+    expect(emails[0].text).toMatch(/Thank you for reaching out to Protonics Tech Labs/);
     expect(emails[0].text).toMatch(/review it, then contact you/);
   });
   it('an urgent enquiry also alerts the founders at once, with the details', async () => {
