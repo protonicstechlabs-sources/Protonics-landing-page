@@ -2,6 +2,7 @@
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
 import { sb as client, token } from './auth';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
+import { TRIAL_TERMS, addMonths, inr, parsePaymentsCsv, progress, refundPlan, schedule, toPaise, trialEndsOn, type Terms } from '../lib/money';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -46,6 +47,7 @@ const AREAS: [string, string, string[]][] = [
   ['catalog', 'Catalog', ['view', 'add', 'edit', 'delete']],
   ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
   ['editor', 'Website', ['view', 'edit']],
+  ['finance', 'Money', ['view', 'add', 'edit', 'delete']],
   ['employees', 'Employees', ['view', 'manage']],
   ['history', 'History', ['view']],
 ];
@@ -66,6 +68,9 @@ const msg = (text = '') => {
 };
 const why = (m = '') =>
   m.includes('not_allowed_to_publish') ? 'Only the founders can publish, schedule, or change something already published.'
+  : m.includes('only_founders_change_policy') ? 'Only the founders can change payment terms.'
+  : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
+  : m.includes('foreign key') ? 'This is still linked to other records (payments, team or projects), so it can’t be deleted.'
   : m.includes('duplicate') ? 'That web address is already used. Please choose another.'
   : m.includes('row-level security') || m.includes('permission') ? 'You don’t have permission to do that.'
   : m.includes('violates') ? 'Please check the fields: something is missing, too long, or doesn’t fit this type.'
@@ -145,8 +150,9 @@ async function start() {
 // ===== Areas =====
 const panel = () => q('[data-panel]');
 const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, employees, history, account };
-const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]), ['account', 'Your password']];
+const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, employees, history, account };
+const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
+  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ['account', 'Your password']];
 
 async function route() {
   const ids = tabs().map(([id]) => id);
@@ -176,10 +182,12 @@ async function enquiries() {
       ['Meeting', e.meeting_type === 'call' ? 'Call' : 'In person'], ['Preferred time', when(e.preferred_at)],
       ['Generally free', e.flexible_window], ['About the project', e.description], ['Heard about us', e.referral],
     ]),
-    h('label', { class: 'check' }, 'Status', opts(['new', 'reviewing', 'contacted', 'closed'], e.status, {
-      class: 'inline', disabled: !can('enquiries', 'edit'),
-      onchange: (ev: Event) => save(upd('enquiries', e.id, { status: (ev.target as HTMLSelectElement).value })),
-    })),
+    h('div', { class: 'row' },
+      h('label', { class: 'check' }, 'Status', opts(['new', 'reviewing', 'contacted', 'closed'], e.status, {
+        class: 'inline', disabled: !can('enquiries', 'edit'),
+        onchange: (ev: Event) => save(upd('enquiries', e.id, { status: (ev.target as HTMLSelectElement).value })),
+      })),
+      can('finance', 'add') && btn('Start project', () => startProject(e))),
   )));
 }
 
@@ -282,6 +290,7 @@ async function editor(table: string, row: Row = {}) {
     h('h2', null, row.id ? row.name ?? row.title : `New ${s.one}`),
     ro && h('p', null, locked ? 'This is live or scheduled, so only the founders can change it.' : 'You can view this but not change it.'),
     h('fieldset', { disabled: ro }, s.fields.map((f) => input(f, row[f.name], refs))),
+    table === 'offerings' && policyFields(row),
     publisher && h('fieldset', null,
       h('legend', null, 'Publishing (India time, IST)'),
       h('div', { class: 'field field--full' }, radio('draft', 'Draft, not public'),
@@ -305,6 +314,11 @@ async function editor(table: string, row: Row = {}) {
       if (f.publish === 'at' && !f.publish_local) return msg('Pick the date and time to publish.');
       out.publish_at = f.publish === 'draft' ? null : f.publish === 'at' ? fromLocal(f.publish_local) : isLive(row) ? row.publish_at : new Date().toISOString();
       if (table === 'offerings') out.downloads_at = out.action === 'download' ? fromLocal(f.downloads_local) : null;
+    }
+    if (table === 'offerings' && founderish()) {
+      const pol = readPolicy(f);
+      if (typeof pol === 'string') return msg(pol);
+      out.payment_policy = pol;
     }
     const saved = await save(row.id ? upd(table, row.id, out) : sb.from(table).insert(out).select());
     if (saved) await editor(table, saved[0]).then(() => (q('[role="status"]', panel()).textContent = 'Saved.'));
@@ -497,6 +511,393 @@ async function website() {
   renderList();
 }
 
+// ===== Money (slice 10, REQUIREMENTS §17–23) =====
+// Amounts are paise; src/lib/money.ts does the schedule, trial and refund maths. Company money needs a 'finance'
+// permission; employees get "My work" instead (assigned projects without prices, and their own pay).
+type Money = {
+  customers: Row[]; projects: Row[]; payments: Row[]; empPay: Row[]; expenses: Row[]; assignments: Row[];
+  offerings: Row[]; staff: Row; reviews: { approved: number; pending: number | null };
+};
+let moneyView = 'dashboard';
+const founderish = () => me.role === 'founder' || me.role === 'cofounder';
+const net = (pays: Row[]) => pays.reduce((a, p) => a + (p.kind === 'refund' ? -p.amount : p.amount), 0);
+const total = (rows: Row[], k = 'amount') => rows.reduce((a, r) => a + Number(r[k] ?? 0), 0);
+const today = () => new Date(Date.now() + 19800e3).toISOString().slice(0, 10); // IST date
+const rupees = (p?: number | null) => (p == null ? '' : (p / 100).toFixed(2).replace(/\.00$/, ''));
+const termsOf = (offeringIds: string[], m: Money): Terms =>
+  m.offerings.find((o) => offeringIds.includes(o.id) && o.payment_policy)?.payment_policy ?? TRIAL_TERMS;
+const termsText = (t: Terms) => (t.trial
+  ? `Trial policy: 20% to start, 30% at design approval, 50% within ${t.balanceDays ?? 5} days after a ${t.trialDays ?? 14}-day trial`
+  : `${t.advancePct ?? 0}% advance, balance within ${t.balanceDays ?? 5} days of delivery`);
+
+function table(heads: string[], rows: Kid[][]) {
+  return h('div', { class: 'scroll' }, h('table', { class: 'data' },
+    h('thead', null, h('tr', null, heads.map((x) => h('th', { scope: 'col' }, x)))),
+    h('tbody', null, rows.length ? rows.map((r) => h('tr', null, r.map((c) => h('td', null, c))))
+      : h('tr', null, h('td', { colspan: heads.length, class: 'muted' }, 'Nothing yet.')))));
+}
+
+async function loadMoney(): Promise<Money | null> {
+  const r = await Promise.all([
+    sb.from('customers').select('*').order('name'),
+    sb.from('projects').select('*').order('created_at', { ascending: false }),
+    sb.from('payments').select('*').order('paid_on', { ascending: false }),
+    sb.from('employee_payments').select('*').order('paid_on', { ascending: false }),
+    sb.from('expenses').select('*').order('spent_on', { ascending: false }),
+    sb.from('assignments').select('*'),
+    sb.from('offerings').select('id, name, payment_policy').order('name'),
+  ]);
+  const bad = r.find((x) => x.error);
+  if (bad) return msg(why(bad.error!.message)), null;
+  const [customers, projects, payments, empPay, expenses, assignments, offerings] = r.map((x) => x.data ?? []);
+  const approved = (await sb.from('public_reviews').select('id', { count: 'exact', head: true })).count ?? 0;
+  const pending = can('reviews', 'view') ? (await sb.from('reviews').select('id', { count: 'exact', head: true }).eq('status', 'pending')).count : null;
+  return { customers, projects, payments, empPay, expenses, assignments, offerings, staff: await names('staff', 'name', 'user_id'), reviews: { approved, pending } };
+}
+
+async function money() {
+  const m = await loadMoney();
+  if (!m) return;
+  const views: [string, string][] = [['dashboard', 'Dashboard'], ['projects', 'Projects'], ['customers', 'Customers'], ['payments', 'Payments'], ['team', 'Team pay'], ['expenses', 'Expenses']];
+  const go = (k: string) => { moneyView = k; money(); };
+  const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, projects: projectList, customers: customerList, payments: paymentList, team: teamPay, expenses: expenseList };
+  show(h('div', { class: 'row' }, h('h2', null, 'Money'), h('span', { class: 'tag' }, 'Provisional: accounting rules pending')),
+    h('nav', { class: 'chips', 'aria-label': 'Money sections' }, views.map(([k, l]) =>
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(moneyView === k), onclick: () => go(k) }, l))),
+    VIEWS[moneyView](m));
+}
+
+// Dashboard: totals since the start; each opens its dated breakdown (REQUIREMENTS §17).
+function dashboard(m: Money) {
+  const title = (id: string) => m.projects.find((p) => p.id === id)?.title ?? '';
+  const customer = (id: string) => m.customers.find((c) => c.id === id)?.name ?? '';
+  const revenue = net(m.payments);
+  const spent = total(m.expenses);
+  const months = [...new Set([...m.payments.map((p) => p.paid_on.slice(0, 7)), ...m.expenses.map((e) => e.spent_on.slice(0, 7))])].sort().reverse();
+  const completed = m.projects.filter((p) => p.status === 'completed');
+  const delivered = m.projects.filter((p) => p.delivered_on);
+  const cards: [string, string, string, () => Kid][] = [
+    ['completed', 'Completed projects', String(completed.length), () => table(['Completed', 'Project', 'Customer', 'Agreed price'],
+      completed.map((p) => [p.completed_on ?? '', p.title, customer(p.customer_id), p.agreed_price != null ? inr(p.agreed_price) : '']))],
+    ['delivered', 'Delivered projects', String(delivered.length), () => table(['Delivered', 'Project', 'Customer', 'Status'],
+      delivered.map((p) => [p.delivered_on, p.title, customer(p.customer_id), cap(p.status)]))],
+    ['reviews', 'Reviews', String(m.reviews.approved), () => h('p', null,
+      `${m.reviews.approved} approved and shown on the site${m.reviews.pending != null ? `; ${m.reviews.pending} waiting for moderation` : ''}.`)],
+    ['revenue', 'Revenue', inr(revenue), () => [
+      table(['Date', 'Project', 'Payment or refund', 'Method', 'Amount'], m.payments.map((p) => [p.paid_on, title(p.project_id), cap(p.kind), cap(p.method), inr(p.kind === 'refund' ? -p.amount : p.amount)])),
+      h('h3', null, 'By project'),
+      table(['Project', 'Services', 'Agreed', 'Received'], m.projects.map((p) => [p.title, p.offering_ids.map((id: string) => m.offerings.find((o) => o.id === id)?.name).filter(Boolean).join(', '),
+        p.agreed_price != null ? inr(p.agreed_price) : '', inr(net(m.payments.filter((x) => x.project_id === p.id)))]))]],
+    ['expenses', 'Expenses', inr(spent), () => table(['Date', 'Category', 'Project', 'Amount'],
+      m.expenses.map((e) => [e.spent_on, e.category, title(e.project_id), inr(e.amount)]))],
+    ['profit', 'Profit', inr(revenue - spent), () => table(['Month', 'Revenue', 'Expenses', 'Profit'], months.map((mo) => {
+      const r = net(m.payments.filter((p) => p.paid_on.startsWith(mo)));
+      const e = total(m.expenses.filter((x) => x.spent_on.startsWith(mo)));
+      return [mo, inr(r), inr(e), inr(r - e)];
+    }))],
+  ];
+  const detail = h('section', { class: 'stack', 'aria-live': 'polite' });
+  const grid = h('div', { class: 'stats' }, cards.map(([k, label, value]) => h('button', {
+    type: 'button', class: 'stat', 'aria-pressed': 'false', onclick: (e: Event) => {
+      grid.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+      const c = cards.find((x) => x[0] === k)!;
+      detail.replaceChildren(h('h3', null, c[1]), ...[c[3]()].flat(9 as 1).filter(Boolean) as Node[]);
+    },
+  }, h('span', { class: 'muted' }, label), h('strong', null, value))));
+  return [grid, h('p', { class: 'muted' }, 'Totals since the start. Revenue is payments received minus refunds; profit is revenue minus expenses. Select a total for its breakdown.'), detail];
+}
+
+function projectList(m: Money) {
+  const customer = (id: string) => m.customers.find((c) => c.id === id)?.name ?? '';
+  return h('section', { class: 'stack' },
+    h('div', { class: 'row' }, h('h3', null, 'Projects'), can('finance', 'add') && btn('New project', () => projectForm(m), false)),
+    empty(m.projects, 'No projects yet. Start one from an enquiry, or here.'),
+    m.projects.map((p) => {
+      const paid = net(m.payments.filter((x) => x.project_id === p.id));
+      const pr = p.agreed_price != null ? progress(p.agreed_price, p.terms, paid, p) : null;
+      return h('div', { class: 'item row' }, h('strong', null, p.title), h('span', { class: 'tag' }, cap(p.status)),
+        h('span', { class: 'muted' }, customer(p.customer_id)),
+        p.agreed_price != null ? h('span', null, `${inr(paid)} of ${inr(p.agreed_price)}`) : h('span', { class: 'muted' }, 'Price not agreed yet'),
+        pr?.next && !['rejected', 'cancelled'].includes(p.status) && h('span', { class: 'muted' }, `Next: ${pr.nextLabel}, ${inr(pr.dueNow)}${pr.due_on ? ` by ${pr.due_on}` : ''}`),
+        btn('Open', () => projectForm(m, p)));
+    }));
+}
+
+const STATUSES: [string, string][] = [['proposal', 'Proposal'], ['active', 'Active (approved to start)'], ['delivered', 'Delivered'], ['completed', 'Completed'], ['rejected', 'Rejected in trial'], ['cancelled', 'Cancelled']];
+
+function projectForm(m: Money, p: Row = {}) {
+  const ro = !can('finance', p.id ? 'edit' : 'add');
+  const terms: Terms = p.terms ?? TRIAL_TERMS;
+  const note = status();
+  const date = (name: string, label: string) => input({ name, label, type: 'date' }, p[name], {});
+  const num = (name: string, label: string, v: unknown, help?: string) => input({ name, label, type: 'number', help }, v, {});
+  const form = onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h3', null, p.id ? p.title : 'New project'),
+    h('fieldset', { disabled: ro },
+      h('div', { class: 'field' }, h('label', { for: 'f-cust' }, 'Customer'),
+        opts([['', 'Choose…'], ...m.customers.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], p.customer_id ?? '', { id: 'f-cust', name: 'customer_id', required: true }),
+        !m.customers.length && h('span', { class: 'help' }, 'Add the customer first under Customers.')),
+      input({ name: 'title', label: 'Project title', required: true, max: 160 }, p.title, {}),
+      h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Services and products'),
+        h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
+          h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (p.offering_ids ?? []).includes(o.id) }), o.name)))),
+      input({ name: 'price', label: 'Agreed price (₹)', help: 'Agreed privately with the client. Leave empty until agreed.' }, rupees(p.agreed_price), {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-status' }, 'Status'), opts(STATUSES, p.status ?? 'proposal', { id: 'f-status', name: 'status' })),
+      date('started_on', 'Approved to start'), date('design_approved_on', 'Design approved'), date('delivered_on', 'Delivered'),
+      date('completed_on', 'Completed'), date('rejected_on', 'Rejected on'),
+      num('support_months', 'Support (months)', p.support_months), num('revision_limit', 'Revisions included', p.revision_limit), num('revisions_used', 'Revisions used', p.revisions_used ?? 0),
+      input({ name: 'notes', label: 'Notes (decisions agreed on WhatsApp, etc.)', type: 'textarea', max: 4000 }, p.notes, {})),
+    h('fieldset', { disabled: ro || !founderish() },
+      h('legend', null, 'Accepted payment terms'),
+      h('p', { class: 'help field--full' }, p.id ? 'Copied when the project was created; changing a service’s default never changes this.' : 'Filled from the chosen service’s default when saved.'),
+      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: terms.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
+      num('trialDays', 'Trial days', terms.trialDays ?? 14), num('advancePct', 'Advance % (when no trial)', terms.advancePct ?? ''), num('balanceDays', 'Days to pay the balance', terms.balanceDays ?? 5),
+      !founderish() && h('p', { class: 'help field--full' }, 'Only the founders change payment terms.')),
+    note,
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money),
+      p.id && can('finance', 'delete') && btn('Delete', async () => {
+        if (confirm('Delete this project? Only possible while it has no payments or team.') && (await save(sb.from('projects').delete().eq('id', p.id).select()))) money();
+      })),
+  ), async (f, el) => {
+    const offering_ids = new FormData(el).getAll('offering').map(String);
+    const price = f.price.trim() ? toPaise(f.price) : null;
+    if (f.price.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
+    const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
+    const out: Row = {
+      customer_id: f.customer_id, title: f.title.trim(), offering_ids, agreed_price: price, status: f.status,
+      started_on: f.started_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
+      completed_on: f.completed_on || null, rejected_on: f.rejected_on || null,
+      support_months: n('support_months'), revision_limit: n('revision_limit'), revisions_used: n('revisions_used') ?? 0, notes: f.notes.trim() || null,
+    };
+    if (founderish() && p.id) {
+      out.terms = { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct') } : {}) };
+      if (!out.terms.trial && out.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
+    }
+    if (!p.id) out.terms = termsOf(offering_ids, m);
+    const saved = await save(p.id ? upd('projects', p.id, out) : sb.from('projects').insert(out).select());
+    if (saved) { const fresh = await loadMoney(); if (fresh) projectForm(fresh, saved[0]); }
+  });
+  show(form, p.id && projectMoney(m, p));
+}
+
+// The money side of one project: schedule, trial, refunds, support, payments and the team.
+function projectMoney(m: Money, p: Row) {
+  const pays = m.payments.filter((x) => x.project_id === p.id);
+  const paid = net(pays);
+  const team = m.assignments.filter((a) => a.project_id === p.id);
+  const t: Terms = p.terms;
+  const add = can('finance', 'add');
+  const trialEnd = t.trial && p.delivered_on ? trialEndsOn(p.delivered_on, t) : null;
+  const pr = p.agreed_price != null ? progress(p.agreed_price, t, paid, p) : null;
+  const refreshTo = async () => { const fresh = await loadMoney(); if (fresh) projectForm(fresh, m.projects.find((x) => x.id === p.id) ?? p); };
+
+  const payForm = add && onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, 'Record a payment or refund'),
+    h('fieldset', null,
+      h('div', { class: 'field' }, h('label', { for: 'f-kind' }, 'Type'), opts([['payment', 'Payment received'], ['refund', 'Refund paid out']], 'payment', { id: 'f-kind', name: 'kind' })),
+      input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-method' }, 'Method'), opts([['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['payment_link', 'Payment link'], ['gateway', 'Payment gateway (not set up yet)']], 'upi', { id: 'f-method', name: 'method' })),
+      input({ name: 'paid_on', label: 'Date', type: 'date', required: true }, today(), {}),
+      input({ name: 'reference', label: 'Reference (UTR or transaction id)', max: 120 }, '', {}),
+      input({ name: 'note', label: 'Note', max: 500 }, '', {})),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Record'))), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees, like 4000 or 4,000.50.');
+    const row = { project_id: p.id, kind: f.kind, amount, method: f.method, paid_on: f.paid_on, reference: f.reference.trim() || null, note: f.note.trim() || null };
+    if (await save(sb.from('payments').insert(row).select())) refreshTo();
+  });
+
+  const staffOpts = Object.entries(m.staff) as [string, string][];
+  const assignForm = add && onSubmit(h('form', { class: 'row', novalidate: true },
+    opts([['', 'Add a team member…'], ...staffOpts], '', { name: 'staff_id', 'aria-label': 'Team member', class: 'inline', required: true }),
+    h('input', { name: 'fee', 'aria-label': 'Agreed fee (₹)', placeholder: 'Agreed fee (₹)', required: true, class: 'inline-input' }),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Add')), async (f) => {
+    const fee = toPaise(f.fee);
+    if (fee == null) return msg('Enter the fee in rupees.');
+    if (await save(sb.from('assignments').insert({ project_id: p.id, staff_id: f.staff_id, fee }).select())) refreshTo();
+  });
+
+  return h('section', { class: 'stack' },
+    h('h3', null, 'Payments'),
+    h('p', null, termsText(t)),
+    p.agreed_price == null ? h('p', { class: 'muted' }, 'Add the agreed price to see the payment schedule.') : [
+      table(['Stage', '%', 'Amount', 'Due'], schedule(p.agreed_price, t, p).map((s) => [s.label, `${s.pct}%`, inr(s.amount), s.due_on ?? ''])),
+      h('p', null, `Received ${inr(paid)} of ${inr(p.agreed_price)}.`,
+        ['rejected', 'cancelled'].includes(p.status) ? ` ${cap(p.status)}: no further payments are due.`
+          : pr?.next ? ` Next: ${pr.nextLabel}, ${inr(pr.dueNow)} due${pr.due_on ? ` by ${pr.due_on}` : ''}.` : ' Fully paid.'),
+    ],
+    trialEnd && h('p', null, `Trial ends ${trialEnd}.`,
+      p.status === 'delivered' && today() > trialEnd ? h('strong', null, ' Trial ended: decision needed (no automatic action).') : null),
+    t.trial && p.status === 'rejected' && p.rejected_on && p.agreed_price != null && (() => {
+      const r = refundPlan(p.agreed_price, p.rejected_on);
+      return [h('h4', null, 'Refunds after rejection'),
+        table(['Refund', 'Amount', 'Due by'], r.refunds.map((x, i) => [i ? 'Second refund' : 'First refund', inr(x.amount), x.due_on])),
+        h('p', null, `Kept: ${inr(r.retained)} (10% of the project cost). Record each refund when paid. Access to the product or service should be revoked where it applies.`)];
+    })(),
+    p.delivered_on && p.support_months != null && h('p', null, `Support until ${addMonths(p.delivered_on, p.support_months)}.`),
+    p.revision_limit != null && h('p', null, `Revisions: ${p.revisions_used ?? 0} of ${p.revision_limit} used.`),
+    table(['Date', 'Type', 'Method', 'Reference', 'Amount'], pays.map((x) => [x.paid_on, cap(x.kind), cap(x.method), x.reference ?? '', inr(x.amount)])),
+    payForm,
+    h('h3', null, 'Team'),
+    h('p', null, `${team.length} on this project · total employee cost ${inr(total(team, 'fee'))}. Finishing a project never marks anyone as paid.`),
+    table(['Team member', 'Agreed fee', 'Paid', 'Outstanding', 'Payments'], team.map((a) => {
+      const theirs = m.empPay.filter((x) => x.project_id === p.id && x.staff_id === a.staff_id);
+      return [m.staff[a.staff_id] ?? '', inr(a.fee), inr(total(theirs)), inr(Math.max(0, a.fee - total(theirs))), theirs.map((x) => `${x.paid_on}: ${inr(x.amount)}`).join(', ')];
+    })),
+    assignForm,
+    add && team.length > 0 && empPayForm(m, p.id, team.map((a) => [a.staff_id, m.staff[a.staff_id] ?? ''] as [string, string]), refreshTo));
+}
+
+function empPayForm(m: Money, projectId: string | null, people: [string, string][], done: () => unknown) {
+  return onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, projectId ? 'Pay a team member for this project' : 'Record employee pay'),
+    h('fieldset', null,
+      h('div', { class: 'field' }, h('label', { for: 'f-who' }, 'Employee'), opts([['', 'Choose…'], ...people], '', { id: 'f-who', name: 'staff_id', required: true })),
+      !projectId && h('div', { class: 'field' }, h('label', { for: 'f-proj' }, 'Project (empty for monthly pay)'),
+        opts([['', 'None: monthly pay'], ...m.projects.map((x) => [x.id, x.title] as [string, string])], '', { id: 'f-proj', name: 'project_id' })),
+      input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
+      input({ name: 'paid_on', label: 'Date paid', type: 'date', required: true }, today(), {}),
+      input({ name: 'note', label: 'Note', max: 500 }, '', {})),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Record payment'))), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees.');
+    const row = { staff_id: f.staff_id, project_id: projectId ?? (f.project_id || null), amount, paid_on: f.paid_on, note: f.note.trim() || null };
+    if (await save(sb.from('employee_payments').insert(row).select())) done();
+  });
+}
+
+function customerList(m: Money) {
+  const form = (c: Row = {}) => show(onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h3', null, c.id ? c.name : 'New customer'),
+    h('fieldset', { disabled: !can('finance', c.id ? 'edit' : 'add') },
+      input({ name: 'name', label: 'Name', required: true, max: 120 }, c.name, {}),
+      input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
+      input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
+      input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {})),
+    h('div', { class: 'row' }, can('finance', c.id ? 'edit' : 'add') && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money))),
+  async (f) => {
+    const out = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
+    if (await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select())) money();
+  }));
+  return h('section', { class: 'stack' },
+    h('div', { class: 'row' }, h('h3', null, 'Customers'), can('finance', 'add') && btn('New customer', () => form(), false)),
+    empty(m.customers, 'No customers yet.'),
+    m.customers.map((c) => h('div', { class: 'item row' }, h('strong', null, c.name), c.business && h('span', null, c.business),
+      h('span', { class: 'muted' }, `${m.projects.filter((p) => p.customer_id === c.id).length} project(s)`), btn('Open', () => form(c)))));
+}
+
+// All customer payments, plus statement import with the duplicate check (REQUIREMENTS §19, DECISIONS D36).
+function paymentList(m: Money) {
+  const title = (id: string) => m.projects.find((p) => p.id === id)?.title ?? '';
+  const preview = h('div');
+  const importer = can('finance', 'add') && h('section', { class: 'item' },
+    h('h3', null, 'Import a bank or UPI statement'),
+    h('p', { class: 'muted' }, 'A CSV file with the columns: date, amount, method, reference, project, note. The project must match a project title exactly. Payments already recorded are skipped.'),
+    h('p', { class: 'muted' }, 'Payment gateway: not connected yet (provider pending). Record gateway payments by hand for now.'),
+    h('label', { class: 'btn btn--quiet' }, 'Choose a CSV file', h('input', { type: 'file', accept: '.csv,text/csv', class: 'sr-only', onchange: async (e: Event) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      let rows: ReturnType<typeof parsePaymentsCsv>;
+      try { rows = parsePaymentsCsv(await file.text(), m.projects, m.payments); } catch (err) { return msg((err as Error).message); }
+      const fresh = rows.filter((r) => r.status === 'new');
+      preview.replaceChildren(
+        table(['Line', 'Result', 'Project', 'Date', 'Amount', 'Reference'], rows.map((r) => [String(r.line), r.status === 'new' ? 'New' : r.status === 'duplicate' ? 'Duplicate, skipped' : `Error: ${r.reason}`,
+          r.row ? title(r.row.project_id) : '', r.row?.paid_on ?? '', r.row ? inr(r.row.amount) : '', r.row?.reference ?? ''])),
+        fresh.length ? btn(`Import ${fresh.length} new payment(s)`, async () => {
+          if (await save(sb.from('payments').insert(fresh.map((r) => r.row)).select())) money();
+        }, false) : h('p', { class: 'muted' }, 'Nothing new to import.'));
+    } })),
+    preview);
+  return h('section', { class: 'stack' }, h('h3', null, 'Customer payments'),
+    table(['Date', 'Project', 'Type', 'Method', 'Reference', 'Recorded', 'Amount'],
+      m.payments.map((p) => [p.paid_on, title(p.project_id), cap(p.kind), cap(p.method), p.reference ?? '', p.source === 'import' ? 'Imported' : 'By hand', inr(p.amount)])),
+    importer);
+}
+
+function teamPay(m: Money) {
+  const title = (id: string | null) => (id ? m.projects.find((p) => p.id === id)?.title ?? '' : 'Monthly pay');
+  return h('section', { class: 'stack' }, h('h3', null, 'Team pay'),
+    table(['Date', 'Employee', 'Project', 'Amount', 'Note'], m.empPay.map((x) => [x.paid_on, m.staff[x.staff_id] ?? '', title(x.project_id), inr(x.amount), x.note ?? ''])),
+    can('finance', 'add') && empPayForm(m, null, Object.entries(m.staff) as [string, string][], money));
+}
+
+function expenseList(m: Money) {
+  const title = (id: string | null) => (id ? m.projects.find((p) => p.id === id)?.title ?? '' : '');
+  const form = can('finance', 'add') && onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, 'Add an expense'),
+    h('fieldset', null,
+      input({ name: 'category', label: 'Category', required: true, max: 60, help: 'For example: hosting, software, travel.' }, '', {}),
+      input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
+      input({ name: 'spent_on', label: 'Date', type: 'date', required: true }, today(), {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-xp' }, 'Project (optional)'), opts([['', 'None'], ...m.projects.map((x) => [x.id, x.title] as [string, string])], '', { id: 'f-xp', name: 'project_id' })),
+      input({ name: 'note', label: 'Note', max: 500 }, '', {})),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Add'))), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees.');
+    if (await save(sb.from('expenses').insert({ category: f.category.trim(), amount, spent_on: f.spent_on, project_id: f.project_id || null, note: f.note.trim() || null }).select())) money();
+  });
+  return h('section', { class: 'stack' }, h('h3', null, 'Expenses'),
+    h('p', { class: 'muted' }, 'Employee pay appears here automatically; change it under Team pay.'),
+    table(['Date', 'Category', 'Project', 'Amount', ''], m.expenses.map((e) => [e.spent_on, e.category, title(e.project_id), inr(e.amount),
+      e.employee_payment_id ? 'From Team pay' : can('finance', 'delete') ? remove('expenses', e.id, 'expense') : ''])),
+    form);
+}
+
+// Employees without finance access: their assigned projects (no prices) and their own pay (REQUIREMENTS §15, §18).
+async function mine() {
+  const [p, a, pay] = await Promise.all([
+    sb.from('my_projects').select('*'), sb.from('assignments').select('*').eq('staff_id', me.user_id),
+    sb.from('employee_payments').select('*').eq('staff_id', me.user_id).order('paid_on', { ascending: false }),
+  ]);
+  const projects = p.data ?? [];
+  const pays = pay.data ?? [];
+  show(h('h2', null, 'My work'),
+    h('h3', null, 'My projects'), empty(projects, 'You aren’t assigned to any project yet.'),
+    table(['Project', 'Customer', 'Status', 'My fee', 'Paid to me', 'Outstanding'], projects.map((x: Row) => {
+      const fee = (a.data ?? []).find((y: Row) => y.project_id === x.id)?.fee ?? 0;
+      const got = total(pays.filter((y: Row) => y.project_id === x.id));
+      return [x.title, x.customer_business || x.customer_name, cap(x.status), inr(fee), inr(got), inr(Math.max(0, fee - got))];
+    })),
+    h('h3', null, 'My pay'), table(['Date', 'For', 'Amount'], pays.map((y: Row) => [y.paid_on, projects.find((x: Row) => x.id === y.project_id)?.title ?? 'Monthly pay', inr(y.amount)])));
+}
+
+// "Start project" on an enquiry: customer + draft project with the enquiry's details (DECISIONS D38).
+async function startProject(e: Row) {
+  const { data: existing } = await sb.from('customers').select('id').eq('enquiry_id', e.id).maybeSingle();
+  let customerId = existing?.id;
+  if (!customerId) {
+    const c = await save(sb.from('customers').insert({ name: e.name, business: e.business, email: e.email, phone: e.phone, enquiry_id: e.id }).select());
+    if (!c) return;
+    customerId = c[0].id;
+  }
+  const m = await loadMoney();
+  if (!m) return;
+  const already = m.projects.find((p) => p.customer_id === customerId);
+  if (already) { window.history.replaceState(null, '', '#finance'); moneyView = 'projects'; return projectForm(m, already); }
+  const p = await save(sb.from('projects').insert({ customer_id: customerId, title: e.business || e.name, offering_ids: e.offering_ids ?? [], status: 'proposal', terms: termsOf(e.offering_ids ?? [], m) }).select());
+  if (p) { window.history.replaceState(null, '', '#finance'); moneyView = 'projects'; projectForm((await loadMoney()) ?? m, p[0]); }
+}
+
+// Per-service payment policy in the Catalog editor (REQUIREMENTS §21): founders and co-founder only.
+function policyFields(row: Row) {
+  const pol: Terms = row.payment_policy ?? TRIAL_TERMS;
+  return h('fieldset', { disabled: !founderish() },
+    h('legend', null, 'Default payment terms for new projects'),
+    h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'pol_trial', checked: pol.trial }), 'Use the trial and refund policy (20% / 30% / 50%)'),
+    input({ name: 'pol_trialDays', label: 'Trial days', type: 'number' }, pol.trialDays ?? 14, {}),
+    input({ name: 'pol_advancePct', label: 'Advance % (when the policy is off)', type: 'number' }, pol.advancePct ?? '', {}),
+    input({ name: 'pol_balanceDays', label: 'Days to pay the balance', type: 'number' }, pol.balanceDays ?? 5, {}),
+    h('p', { class: 'help field--full' }, founderish() ? 'Existing projects keep the terms they were agreed on.' : 'Only the founders change payment terms.'));
+}
+function readPolicy(f: Record<string, string>): Terms | string {
+  const n = (k: string) => (f[k] === '' || f[k] == null ? undefined : Number(f[k]));
+  const t: Terms = { trial: 'pol_trial' in f, trialDays: n('pol_trialDays') ?? 14, balanceDays: n('pol_balanceDays') ?? 5 };
+  if (n('pol_advancePct') != null) t.advancePct = n('pol_advancePct');
+  if (!t.trial && t.advancePct == null) return 'Without the trial policy, enter the advance %.';
+  return t;
+}
+
 // ===== Employees =====
 function grid(perms: string[]) {
   return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
@@ -547,7 +948,8 @@ function person(p?: Row) {
 }
 
 // ===== History (REQUIREMENTS §28) =====
-const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version' };
+const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
+  customers: 'customer', projects: 'project', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
 const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {

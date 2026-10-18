@@ -76,6 +76,15 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   .panel h2 { font-size: var(--step-lead); letter-spacing: -0.02em; }
   .item { background: var(--surface); padding: var(--pad); display: grid; gap: 10px; }
   .sec-list { display: grid; gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--gap); }
+  .stat { display: grid; gap: 6px; text-align: left; padding: var(--pad); border: 0; background: var(--surface); color: var(--ink); cursor: pointer; transition: background-color 200ms; }
+  .stat strong { font-size: var(--step-lead); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .stat:hover, .stat[aria-pressed="true"] { background: var(--field); color: var(--field-ink); }
+  table.data { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.data th, table.data td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--surface-2); vertical-align: top; }
+  table.data th { font-weight: 500; color: var(--muted); }
+  .inline-input { min-height: 44px; padding: 0 12px; border: 0; background: var(--surface); max-width: 180px; }
+  h4 { font-size: var(--step-body); margin: 0; }
   .sec { grid-template-columns: auto 1fr auto; align-items: center; padding: 14px var(--pad); }
   .sec[draggable="true"] { cursor: grab; }
   .sec--hidden .sec-text { opacity: 0.55; }

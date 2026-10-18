@@ -400,3 +400,81 @@ describe('website editor (slice 9)', () => {
     expect((await as('founder', `insert into storage.objects (bucket_id, name) values ('site-media', 'y.png') returning id`)).rows).toHaveLength(1);
   });
 });
+
+describe('money (slice 10)', () => {
+  const C = '30000000-0000-0000-0000-000000000001';
+  const P = '30000000-0000-0000-0000-000000000002';
+  const P2 = '30000000-0000-0000-0000-000000000003';
+  beforeAll(async () => {
+    await db.query(`update staff set perms = '{reviews:view,reviews:approve}' where user_id = $1`, [ids.employee]);
+    await as('founder', `insert into customers (id, name, business, email) values ($1, 'Meena', 'Cafe', 'meena@example.com')`, [C]);
+    await as('founder', `insert into projects (id, customer_id, title, agreed_price, terms) values ($1, $2, 'Website', 2000000, '{"trial": true, "trialDays": 14, "balanceDays": 5}'),
+      ($3, $2, 'Other job', 500000, '{"trial": false, "advancePct": 40, "balanceDays": 5}')`, [P, C, P2]);
+    await as('founder', `insert into assignments (project_id, staff_id, fee) values ($1, $2, 300000)`, [P, ids.employee]);
+  });
+
+  it('founders record customers, projects and payments; visitors see nothing', async () => {
+    const r = await as('founder', `insert into payments (project_id, amount, method, paid_on, reference) values ($1, 400000, 'upi', '2026-01-02', 'UTR123') returning created_by`, [P]);
+    expect(r.rows[0].created_by).toBe(ids.founder);
+    for (const t of ['customers', 'projects', 'payments', 'expenses', 'employee_payments', 'assignments', 'my_projects']) {
+      expect(await fails(as('anon', `select * from ${t}`))).toMatch(/permission denied/);
+    }
+  });
+  it('the same UPI/bank reference can’t be counted twice, typed or imported', async () => {
+    expect(await fails(as('founder', `insert into payments (project_id, amount, method, paid_on, reference, source) values ($1, 400000, 'upi', '2026-01-02', 'utr123', 'import')`, [P]))).toMatch(/duplicate/);
+  });
+  it('an employee without finance access sees no money: no customers, prices or payments', async () => {
+    for (const t of ['customers', 'projects', 'payments', 'expenses']) expect((await as('employee', `select * from ${t}`)).rows).toHaveLength(0);
+  });
+  it('an employee sees only assigned projects, without prices, and their own fee', async () => {
+    const { rows, fields } = await as('employee', `select * from my_projects`);
+    expect(rows.map((r) => r.title)).toEqual(['Website']);
+    expect(fields.map((f) => f.name)).not.toContain('agreed_price');
+    expect(fields.map((f) => f.name)).not.toContain('terms');
+    expect((await as('employee', `select fee from assignments`)).rows).toEqual([{ fee: 300000 }]);
+    expect((await as('customer', `select * from my_projects`)).rows).toHaveLength(0);
+  });
+  it('employee pay becomes an expense linked to the project and follows edits', async () => {
+    const { rows } = await as('founder', `insert into employee_payments (staff_id, project_id, amount, paid_on) values ($1, $2, 100000, '2026-01-05') returning id`, [ids.employee, P]);
+    await as('founder', `update employee_payments set amount = 150000 where id = $1`, [rows[0].id]);
+    const ex = (await as('founder', `select category, amount, project_id from expenses where employee_payment_id = $1`, [rows[0].id])).rows;
+    expect(ex).toEqual([{ category: 'Employee pay', amount: 150000, project_id: P }]);
+  });
+  it('the linked expense can’t be edited or deleted on its own', async () => {
+    expect((await as('founder', `update expenses set amount = 1 where employee_payment_id is not null returning id`)).rows).toHaveLength(0);
+    expect((await as('founder', `delete from expenses where employee_payment_id is not null returning id`)).rows).toHaveLength(0);
+  });
+  it('an employee sees only their own pay', async () => {
+    await as('founder', `insert into employee_payments (staff_id, amount, paid_on) values ($1, 999, '2026-01-06')`, [ids.cofounder]);
+    const own = (await as('employee', `select staff_id from employee_payments`)).rows;
+    expect(own.every((r) => r.staff_id === ids.employee)).toBe(true);
+    expect(own.length).toBeGreaterThan(0);
+  });
+  it('a finance:view grant lets an employee see company money (REQUIREMENTS §15 exception)', async () => {
+    await db.query(`update staff set perms = perms || '{finance:view}' where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `select * from projects`)).rows).toHaveLength(2);
+    expect(await fails(as('employee', `insert into customers (name) values ('X')`))).toMatch(/row-level security/);
+    await db.query(`update staff set perms = array_remove(perms, 'finance:view') where user_id = $1`, [ids.employee]);
+  });
+  it('only founders change a service’s payment policy; existing project terms never change with it', async () => {
+    await db.query(`update staff set perms = perms || '{catalog:edit}' where user_id = $1`, [ids.employee]);
+    expect(await fails(as('employee', `update offerings set payment_policy = '{"trial": false, "advancePct": 30}' where slug = 'live-svc'`))).toMatch(/only_founders_change_policy/);
+    await as('cofounder', `update offerings set payment_policy = '{"trial": true, "trialDays": 21, "balanceDays": 5}' where slug = 'live-svc'`);
+    expect((await as('founder', `select terms->>'trialDays' as d from projects where id = $1`, [P])).rows[0].d).toBe('14');
+    expect(await fails(as('cofounder', `update offerings set payment_policy = '{"trialDays": 900}' where slug = 'live-svc'`))).toMatch(/check/);
+    await db.query(`update staff set perms = array_remove(perms, 'catalog:edit') where user_id = $1`, [ids.employee]);
+  });
+  it('an employee with finance rights can’t set or change payment terms', async () => {
+    await db.query(`update staff set perms = perms || '{finance:view,finance:add,finance:edit}' where user_id = $1`, [ids.employee]);
+    const r = await as('employee', `insert into projects (customer_id, title, terms) values ($1, 'Sneaky', '{"trial": false, "advancePct": 1}') returning terms`, [C]);
+    expect(r.rows[0].terms).toEqual({ trial: true, trialDays: 14, balanceDays: 5 });
+    expect(await fails(as('employee', `update projects set terms = '{"trial": false, "advancePct": 1}' where id = $1`, [P]))).toMatch(/only_founders_change_policy/);
+    expect((await as('employee', `update projects set notes = 'ok' where id = $1 returning id`, [P])).rows).toHaveLength(1);
+    expect(await fails(as('founder', `update projects set terms = '{"trial": true, "trialDays": 0}' where id = $1`, [P]))).toMatch(/check/);
+    await db.query(`update staff set perms = '{reviews:view,reviews:approve}' where user_id = $1`, [ids.employee]);
+  });
+  it('every money change is in the history', async () => {
+    const { rows } = await db.query(`select distinct entity from audit_log where entity in ('customers','projects','payments','employee_payments','assignments') order by entity`);
+    expect(rows.map((r) => r.entity)).toEqual(['assignments', 'customers', 'employee_payments', 'payments', 'projects']);
+  });
+});
