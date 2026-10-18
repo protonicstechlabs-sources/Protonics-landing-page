@@ -69,3 +69,17 @@ describe('enquiry endpoint', () => {
     expect(status).toBe(200);
   });
 });
+
+describe('daily billing check', () => {
+  it('runs billing_tick with the server key and returns the counts', async () => {
+    const { dailyBilling } = await import('../src/lib/cron');
+    vi.stubGlobal('fetch', async (input, init = {}) => {
+      const url = String(input instanceof Request ? input.url : input);
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null, auth: new Headers(init.headers).get('authorization') });
+      if (url.includes('/rpc/billing_tick')) return reply({ dues_created: 2, overdue: 1 });
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    expect(await dailyBilling('2026-01-02')).toEqual({ dues_created: 2, overdue: 1 });
+    expect(calls.at(-1)).toMatchObject({ body: { p_today: '2026-01-02' }, auth: 'Bearer service' });
+  });
+});

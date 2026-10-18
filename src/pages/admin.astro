@@ -83,6 +83,8 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   table.data { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   table.data th, table.data td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--surface-2); vertical-align: top; }
   table.data th { font-weight: 500; color: var(--muted); }
+  table.data td { white-space: nowrap; }
+  table.data td:last-child { white-space: normal; }
   .inline-input { min-height: 44px; padding: 0 12px; border: 0; background: var(--surface); max-width: 180px; }
   h4 { font-size: var(--step-body); margin: 0; }
   .sec { grid-template-columns: auto 1fr auto; align-items: center; padding: 14px var(--pad); }

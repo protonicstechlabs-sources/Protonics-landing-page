@@ -69,6 +69,9 @@ const msg = (text = '') => {
 const why = (m = '') =>
   m.includes('not_allowed_to_publish') ? 'Only the founders can publish, schedule, or change something already published.'
   : m.includes('only_founders_change_policy') ? 'Only the founders can change payment terms.'
+  : m.includes('confirm_task_first') ? 'A service is stopped or restarted only by confirming its task under Alerts and tasks.'
+  : m.includes('task_already_closed') ? 'This task is already closed.'
+  : m.includes('schedule_fixed') ? 'The schedule is fixed once dues exist. Cancel this plan and create a new one to change it.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
   : m.includes('foreign key') ? 'This is still linked to other records (payments, team or projects), so it can’t be deleted.'
   : m.includes('duplicate') ? 'That web address is already used. Please choose another.'
@@ -282,6 +285,8 @@ async function editor(table: string, row: Row = {}) {
   const locked = !publisher && row.publish_at; // employees edit drafts only
   const ro = locked || !can(s.area, row.id ? 'edit' : 'add');
   const refs = { categories: await names('categories'), offerings: await names('offerings') };
+  const policy = table === 'offerings' && row.id
+    ? (await sb.from('offering_policies').select('policy').eq('offering_id', row.id).maybeSingle()).data?.policy ?? null : null;
   const note = status();
   const choice = !row.publish_at ? 'draft' : isLive(row) ? 'now' : 'at';
   const radio = (v: string, label: string) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'publish', value: v, checked: choice === v }), label);
@@ -290,7 +295,7 @@ async function editor(table: string, row: Row = {}) {
     h('h2', null, row.id ? row.name ?? row.title : `New ${s.one}`),
     ro && h('p', null, locked ? 'This is live or scheduled, so only the founders can change it.' : 'You can view this but not change it.'),
     h('fieldset', { disabled: ro }, s.fields.map((f) => input(f, row[f.name], refs))),
-    table === 'offerings' && policyFields(row),
+    table === 'offerings' && policyFields(policy),
     publisher && h('fieldset', null,
       h('legend', null, 'Publishing (India time, IST)'),
       h('div', { class: 'field field--full' }, radio('draft', 'Draft, not public'),
@@ -315,12 +320,13 @@ async function editor(table: string, row: Row = {}) {
       out.publish_at = f.publish === 'draft' ? null : f.publish === 'at' ? fromLocal(f.publish_local) : isLive(row) ? row.publish_at : new Date().toISOString();
       if (table === 'offerings') out.downloads_at = out.action === 'download' ? fromLocal(f.downloads_local) : null;
     }
+    let pol: Terms | string | null = null;
     if (table === 'offerings' && founderish()) {
-      const pol = readPolicy(f);
+      pol = readPolicy(f);
       if (typeof pol === 'string') return msg(pol);
-      out.payment_policy = pol;
     }
     const saved = await save(row.id ? upd(table, row.id, out) : sb.from(table).insert(out).select());
+    if (saved && pol && !(await save(sb.from('offering_policies').upsert({ offering_id: saved[0].id, policy: pol }).select()))) return;
     if (saved) await editor(table, saved[0]).then(() => (q('[role="status"]', panel()).textContent = 'Saved.'));
   });
   show(form, table === 'offerings' && row.id && row.action === 'download' && await files(row));
@@ -517,6 +523,7 @@ async function website() {
 type Money = {
   customers: Row[]; projects: Row[]; payments: Row[]; empPay: Row[]; expenses: Row[]; assignments: Row[];
   offerings: Row[]; staff: Row; reviews: { approved: number; pending: number | null };
+  subs: Row[]; dues: Row[]; alerts: Row[]; tasks: Row[]; labels: Row[]; settings: Row; queued: number;
 };
 let moneyView = 'dashboard';
 const founderish = () => me.role === 'founder' || me.role === 'cofounder';
@@ -545,22 +552,35 @@ async function loadMoney(): Promise<Money | null> {
     sb.from('employee_payments').select('*').order('paid_on', { ascending: false }),
     sb.from('expenses').select('*').order('spent_on', { ascending: false }),
     sb.from('assignments').select('*'),
-    sb.from('offerings').select('id, name, payment_policy').order('name'),
+    sb.from('offerings').select('id, name').order('name'),
+    sb.from('offering_policies').select('*'),
+    sb.from('subscriptions').select('*').order('created_at', { ascending: false }),
+    sb.from('dues').select('*').order('due_on', { ascending: false }),
+    sb.from('alerts').select('*').order('created_at', { ascending: false }).limit(100),
+    sb.from('billing_tasks').select('*').order('created_at', { ascending: false }).limit(200),
+    sb.from('customer_labels').select('*'),
+    sb.from('app_settings').select('*'),
   ]);
   const bad = r.find((x) => x.error);
   if (bad) return msg(why(bad.error!.message)), null;
-  const [customers, projects, payments, empPay, expenses, assignments, offerings] = r.map((x) => x.data ?? []);
+  const [customers, projects, payments, empPay, expenses, assignments, offeringRows, policies, subs, dues, alerts, tasks, labels, settingRows] = r.map((x) => x.data ?? []);
+  const offerings = offeringRows.map((o: Row) => ({ ...o, payment_policy: policies.find((p: Row) => p.offering_id === o.id)?.policy }));
+  const settings = Object.fromEntries(settingRows.map((x: Row) => [x.key, x.value]));
+  const queued = (await sb.from('email_queue').select('id', { count: 'exact', head: true }).is('sent_at', null)).count ?? 0;
   const approved = (await sb.from('public_reviews').select('id', { count: 'exact', head: true })).count ?? 0;
   const pending = can('reviews', 'view') ? (await sb.from('reviews').select('id', { count: 'exact', head: true }).eq('status', 'pending')).count : null;
-  return { customers, projects, payments, empPay, expenses, assignments, offerings, staff: await names('staff', 'name', 'user_id'), reviews: { approved, pending } };
+  return { customers, projects, payments, empPay, expenses, assignments, offerings, staff: await names('staff', 'name', 'user_id'), reviews: { approved, pending },
+    subs, dues, alerts, tasks, labels, settings, queued };
 }
 
 async function money() {
   const m = await loadMoney();
   if (!m) return;
-  const views: [string, string][] = [['dashboard', 'Dashboard'], ['projects', 'Projects'], ['customers', 'Customers'], ['payments', 'Payments'], ['team', 'Team pay'], ['expenses', 'Expenses']];
+  const todo = pendingTasks(m).length;
+  const views: [string, string][] = [['dashboard', 'Dashboard'], ['projects', 'Projects'], ['subscriptions', 'Subscriptions'], ['customers', 'Customers'], ['payments', 'Payments'],
+    ['alerts', todo ? `Alerts and tasks (${todo})` : 'Alerts and tasks'], ['team', 'Team pay'], ['expenses', 'Expenses']];
   const go = (k: string) => { moneyView = k; money(); };
-  const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, projects: projectList, customers: customerList, payments: paymentList, team: teamPay, expenses: expenseList };
+  const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, projects: projectList, subscriptions: subscriptionList, customers: customerList, payments: paymentList, alerts: alertList, team: teamPay, expenses: expenseList };
   show(h('div', { class: 'row' }, h('h2', null, 'Money'), h('span', { class: 'tag' }, 'Provisional: accounting rules pending')),
     h('nav', { class: 'chips', 'aria-label': 'Money sections' }, views.map(([k, l]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(moneyView === k), onclick: () => go(k) }, l))),
@@ -569,9 +589,11 @@ async function money() {
 
 // Dashboard: totals since the start; each opens its dated breakdown (REQUIREMENTS §17).
 function dashboard(m: Money) {
-  const title = (id: string) => m.projects.find((p) => p.id === id)?.title ?? '';
   const customer = (id: string) => m.customers.find((c) => c.id === id)?.name ?? '';
+  const title = (id: string) => m.projects.find((p) => p.id === id)?.title ?? '';
   const revenue = net(m.payments);
+  const todo = pendingTasks(m).length;
+  const overdue = m.dues.filter((d) => !d.paid_on && d.due_on < today());
   const spent = total(m.expenses);
   const months = [...new Set([...m.payments.map((p) => p.paid_on.slice(0, 7)), ...m.expenses.map((e) => e.spent_on.slice(0, 7))])].sort().reverse();
   const completed = m.projects.filter((p) => p.status === 'completed');
@@ -584,7 +606,7 @@ function dashboard(m: Money) {
     ['reviews', 'Reviews', String(m.reviews.approved), () => h('p', null,
       `${m.reviews.approved} approved and shown on the site${m.reviews.pending != null ? `; ${m.reviews.pending} waiting for moderation` : ''}.`)],
     ['revenue', 'Revenue', inr(revenue), () => [
-      table(['Date', 'Project', 'Payment or refund', 'Method', 'Amount'], m.payments.map((p) => [p.paid_on, title(p.project_id), cap(p.kind), cap(p.method), inr(p.kind === 'refund' ? -p.amount : p.amount)])),
+      table(['Date', 'For', 'Payment or refund', 'Method', 'Amount'], m.payments.map((p) => [p.paid_on, payFor(m, p), cap(p.kind), cap(p.method), inr(p.kind === 'refund' ? -p.amount : p.amount)])),
       h('h3', null, 'By project'),
       table(['Project', 'Services', 'Agreed', 'Received'], m.projects.map((p) => [p.title, p.offering_ids.map((id: string) => m.offerings.find((o) => o.id === id)?.name).filter(Boolean).join(', '),
         p.agreed_price != null ? inr(p.agreed_price) : '', inr(net(m.payments.filter((x) => x.project_id === p.id)))]))]],
@@ -604,7 +626,11 @@ function dashboard(m: Money) {
       detail.replaceChildren(h('h3', null, c[1]), ...[c[3]()].flat(9 as 1).filter(Boolean) as Node[]);
     },
   }, h('span', { class: 'muted' }, label), h('strong', null, value))));
-  return [grid, h('p', { class: 'muted' }, 'Totals since the start. Revenue is payments received minus refunds; profit is revenue minus expenses. Select a total for its breakdown.'), detail];
+  const notice = (todo || overdue.length) ? h('div', { class: 'item row' },
+    todo ? h('span', { class: 'urgent' }, `${todo} billing task(s) to confirm`) : null,
+    overdue.length ? h('span', null, `${overdue.length} overdue due(s), ${inr(total(overdue))}`) : null,
+    btn('Open alerts and tasks', () => { moneyView = 'alerts'; money(); })) : null;
+  return [notice, grid, h('p', { class: 'muted' }, 'Totals since the start. Revenue is payments received minus refunds; profit is revenue minus expenses. Select a total for its breakdown.'), detail];
 }
 
 function projectList(m: Money) {
@@ -774,17 +800,22 @@ function customerList(m: Money) {
       input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
       input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
       input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
-      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {})),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {}),
+      c.id && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'late_flag', checked: c.late_flag }),
+        'Late payer (internal label; set automatically, can be changed by hand and is logged in History)')),
     h('div', { class: 'row' }, can('finance', c.id ? 'edit' : 'add') && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money))),
   async (f) => {
-    const out = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
+    const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
+    if (c.id) out.late_flag = 'late_flag' in f;
     if (await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select())) money();
   }));
   return h('section', { class: 'stack' },
     h('div', { class: 'row' }, h('h3', null, 'Customers'), can('finance', 'add') && btn('New customer', () => form(), false)),
     empty(m.customers, 'No customers yet.'),
-    m.customers.map((c) => h('div', { class: 'item row' }, h('strong', null, c.name), c.business && h('span', null, c.business),
-      h('span', { class: 'muted' }, `${m.projects.filter((p) => p.customer_id === c.id).length} project(s)`), btn('Open', () => form(c)))));
+    m.customers.map((c) => { const l = m.labels.find((x) => x.id === c.id) ?? {}; return h('div', { class: 'item row' }, h('strong', null, c.name), c.business && h('span', null, c.business),
+      l.verified && h('span', { class: 'tag' }, 'Verified email'), l.late_flag && h('span', { class: 'urgent' }, 'Late payer'), l.good_history && h('span', { class: 'tag' }, 'Good payment history'),
+      h('span', { class: 'muted' }, `${m.projects.filter((p) => p.customer_id === c.id).length} project(s), ${m.subs.filter((s) => s.customer_id === c.id).length} subscription(s)`), btn('Open', () => form(c))); }),
+    h('p', { class: 'muted' }, 'Labels are internal. Late payer: 3 missed due dates in 6 months. Good payment history: has paid, and never missed a due date.'));
 }
 
 // All customer payments, plus statement import with the duplicate check (REQUIREMENTS §19, DECISIONS D36).
@@ -810,8 +841,9 @@ function paymentList(m: Money) {
     } })),
     preview);
   return h('section', { class: 'stack' }, h('h3', null, 'Customer payments'),
-    table(['Date', 'Project', 'Type', 'Method', 'Reference', 'Recorded', 'Amount'],
-      m.payments.map((p) => [p.paid_on, title(p.project_id), cap(p.kind), cap(p.method), p.reference ?? '', p.source === 'import' ? 'Imported' : 'By hand', inr(p.amount)])),
+    h('p', { class: 'muted' }, 'Subscription payments are recorded on the subscription’s dues.'),
+    table(['Date', 'For', 'Type', 'Method', 'Reference', 'Recorded', 'Amount'],
+      m.payments.map((p) => [p.paid_on, payFor(m, p), cap(p.kind), cap(p.method), p.reference ?? '', p.source === 'import' ? 'Imported' : 'By hand', inr(p.amount)])),
     importer);
 }
 
@@ -880,8 +912,8 @@ async function startProject(e: Row) {
 }
 
 // Per-service payment policy in the Catalog editor (REQUIREMENTS §21): founders and co-founder only.
-function policyFields(row: Row) {
-  const pol: Terms = row.payment_policy ?? TRIAL_TERMS;
+function policyFields(saved: Terms | null) {
+  const pol: Terms = saved ?? TRIAL_TERMS;
   return h('fieldset', { disabled: !founderish() },
     h('legend', null, 'Default payment terms for new projects'),
     h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'pol_trial', checked: pol.trial }), 'Use the trial and refund policy (20% / 30% / 50%)'),
@@ -896,6 +928,143 @@ function readPolicy(f: Record<string, string>): Terms | string {
   if (n('pol_advancePct') != null) t.advancePct = n('pol_advancePct');
   if (!t.trial && t.advancePct == null) return 'Without the trial policy, enter the advance %.';
   return t;
+}
+
+// ===== Recurring billing (REQUIREMENTS §24–27) =====
+// The daily check (src/worker.ts → billing_tick) creates dues, marks overdue ones and raises the tasks below.
+// Nothing is stopped or restarted until a person confirms the task.
+const INTERVALS: [string, string][] = [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['half_yearly', 'Half-yearly'], ['yearly', 'Yearly'], ['custom', 'Custom (every N days)']];
+const every = (s: Row) => (s.interval === 'custom' ? `every ${s.custom_days} days` : (INTERVALS.find(([k]) => k === s.interval)?.[1] ?? '').toLowerCase());
+const subTitle = (m: Money, id: string) => m.subs.find((s) => s.id === id)?.title ?? '';
+const customerName = (m: Money, id: string) => m.customers.find((c) => c.id === id)?.name ?? '';
+// What a payment was for: a project, or one period of a subscription.
+const payFor = (m: Money, p: Row) => {
+  if (p.project_id) return m.projects.find((x) => x.id === p.project_id)?.title ?? '';
+  const d = m.dues.find((x) => x.id === p.due_id);
+  return d ? `${subTitle(m, d.subscription_id)} (${d.period_start} to ${d.period_end})` : '';
+};
+const duePaid = (m: Money, d: Row) => net(m.payments.filter((p) => p.due_id === d.id));
+const dueState = (d: Row) => (d.paid_on ? `Paid ${d.paid_on}` : d.due_on < today()
+  ? (d.grace_ends_on && d.grace_ends_on < today() ? `Overdue, grace ended ${d.grace_ends_on}` : `Overdue${d.grace_ends_on ? `, grace until ${d.grace_ends_on}` : ''}`)
+  : 'Upcoming');
+const pendingTasks = (m: Money) => m.tasks.filter((t) => t.status === 'pending');
+
+function subscriptionList(m: Money) {
+  return h('section', { class: 'stack' },
+    h('div', { class: 'row' }, h('h3', null, 'Subscriptions'), can('finance', 'add') && btn('New subscription', () => subscriptionForm(m), false)),
+    h('p', { class: 'muted' }, 'Recurring plans such as monthly maintenance. Dues are created automatically each day, up to a week ahead.'),
+    empty(m.subs, 'No subscriptions yet.'),
+    m.subs.map((s) => {
+      const open = m.dues.filter((d) => d.subscription_id === s.id && !d.paid_on).sort((a, b) => a.due_on.localeCompare(b.due_on))[0];
+      const late = open && open.due_on < today();
+      return h('div', { class: 'item row' }, h('strong', null, s.title), h('span', { class: s.status === 'suspended' ? 'urgent' : 'tag' }, cap(s.status)),
+        h('span', { class: 'muted' }, customerName(m, s.customer_id)), h('span', null, `${inr(s.amount)} ${every(s)}`),
+        open && h('span', { class: late ? 'urgent' : 'muted' }, late ? `Overdue since ${open.due_on}` : `Next due ${open.due_on}`),
+        btn('Open', () => subscriptionForm(m, s)));
+    }));
+}
+
+function subscriptionForm(m: Money, s: Row = {}) {
+  const ro = !can('finance', s.id ? 'edit' : 'add');
+  const fixed = Boolean(s.id && m.dues.some((d) => d.subscription_id === s.id)); // the database locks the schedule too
+  const note = status();
+  const form = onSubmit(h('form', { class: 'form', novalidate: true },
+    h('div', { class: 'row' }, h('h3', null, s.id ? s.title : 'New subscription'), s.id && h('span', { class: s.status === 'suspended' ? 'urgent' : 'tag' }, cap(s.status))),
+    h('fieldset', { disabled: ro },
+      h('div', { class: 'field' }, h('label', { for: 'f-scust' }, 'Customer'),
+        opts([['', 'Choose…'], ...m.customers.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], s.customer_id ?? '', { id: 'f-scust', name: 'customer_id', required: true, disabled: Boolean(s.id) }),
+        !m.customers.length && h('span', { class: 'help' }, 'Add the customer first under Customers.')),
+      input({ name: 'title', label: 'Plan name', required: true, max: 160, help: 'Shown to the customer in emails, for example “Website maintenance”.' }, s.title, {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-soff' }, 'Service (optional)'),
+        opts([['', 'None'], ...m.offerings.map((o) => [o.id, o.name] as [string, string])], s.offering_id ?? '', { id: 'f-soff', name: 'offering_id' })),
+      input({ name: 'amount', label: 'Amount per period (₹)', required: true, help: s.id ? 'A new amount applies to dues created from now on.' : undefined }, rupees(s.amount), {})),
+    h('fieldset', { disabled: ro || fixed },
+      h('legend', null, 'Schedule'),
+      fixed && h('p', { class: 'help field--full' }, 'Fixed once dues exist. To change it, cancel this plan and create a new one.'),
+      h('div', { class: 'field' }, h('label', { for: 'f-int' }, 'Billing interval'), opts(INTERVALS, s.interval ?? 'monthly', { id: 'f-int', name: 'interval' })),
+      input({ name: 'custom_days', label: 'Days per period (custom only)', type: 'number' }, s.custom_days ?? '', {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-bt' }, 'When to bill'),
+        opts([['before', 'At the start of each period'], ['after', 'At the end of each period']], s.bill_timing ?? 'before', { id: 'f-bt', name: 'bill_timing' })),
+      input({ name: 'starts_on', label: 'Start date', type: 'date', required: true }, s.starts_on ?? today(), {})),
+    h('fieldset', { disabled: ro },
+      input({ name: 'grace_days', label: 'Grace period (days)', type: 'number', required: true, help: 'Days after the due date before a suspension task is created. Set per plan.' }, s.grace_days ?? '', {}),
+      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'autopay', disabled: true, checked: s.autopay }), 'Autopay (placeholder: no payment gateway is connected yet)'),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, s.notes, {})),
+    note,
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money),
+      s.id && s.status !== 'cancelled' && can('finance', 'edit') && btn('Cancel plan', async () => {
+        if (!confirm('Cancel this plan? No new dues will be created. Unpaid dues stay owed.')) return;
+        if (!(await save(upd('subscriptions', s.id, { status: 'cancelled' })))) return;
+        await sb.from('billing_tasks').update({ status: 'cancelled' }).eq('subscription_id', s.id).eq('status', 'pending');
+        money();
+      })),
+  ), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees, like 2000 or 2,000.50.');
+    if (f.grace_days === '') return msg('Enter the grace period in days (0 or more).');
+    const out: Row = { title: f.title.trim(), offering_id: f.offering_id || null, amount, grace_days: Number(f.grace_days), notes: f.notes.trim() || null };
+    if (!fixed) {
+      if (f.interval === 'custom' && !Number(f.custom_days)) return msg('Enter the number of days per period.');
+      Object.assign(out, { interval: f.interval, custom_days: f.interval === 'custom' ? Number(f.custom_days) : null, bill_timing: f.bill_timing, starts_on: f.starts_on });
+    }
+    if (!s.id) out.customer_id = f.customer_id;
+    const saved = await save(s.id ? upd('subscriptions', s.id, out) : sb.from('subscriptions').insert(out).select());
+    if (saved) { const fresh = await loadMoney(); if (fresh) subscriptionForm(fresh, saved[0]); }
+  });
+  show(form, s.id && dueList(m, s));
+}
+
+function dueList(m: Money, s: Row) {
+  const dues = m.dues.filter((d) => d.subscription_id === s.id).sort((a, b) => b.due_on.localeCompare(a.due_on));
+  const refresh = async () => { const fresh = await loadMoney(); if (fresh) subscriptionForm(fresh, fresh.subs.find((x) => x.id === s.id) ?? s); };
+  const payForm = (d: Row) => onSubmit(h('form', { class: 'row', novalidate: true },
+    h('input', { name: 'amount', 'aria-label': 'Amount (₹)', value: rupees(d.amount - duePaid(m, d)), required: true, class: 'inline-input' }),
+    opts([['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['payment_link', 'Payment link']], 'upi', { name: 'method', 'aria-label': 'Method', class: 'inline' }),
+    h('input', { name: 'paid_on', type: 'date', 'aria-label': 'Date paid', value: today(), required: true, class: 'inline-input' }),
+    h('input', { name: 'reference', 'aria-label': 'Reference (UTR)', placeholder: 'Reference (UTR)', maxlength: 120, class: 'inline-input' }),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Record payment')), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees.');
+    if (await save(sb.from('payments').insert({ due_id: d.id, kind: 'payment', amount, method: f.method, paid_on: f.paid_on, reference: f.reference.trim() || null }).select())) refresh();
+  });
+  return h('section', { class: 'stack' },
+    h('h3', null, 'Dues'),
+    h('p', { class: 'muted' }, `${inr(s.amount)} ${every(s)}, billed at the ${s.bill_timing === 'before' ? 'start' : 'end'} of each period, ${s.grace_days}-day grace period.`),
+    table(['Period', 'Due', 'Amount', 'Paid', 'Status'], dues.map((d) => [`${d.period_start} to ${d.period_end}`, d.due_on, inr(d.amount), inr(duePaid(m, d)),
+      d.paid_on ? dueState(d) : h('div', { class: 'stack' }, h('span', { class: d.due_on < today() ? 'urgent' : 'muted' }, dueState(d)), can('finance', 'add') && payForm(d))])),
+    !dues.length && h('p', { class: 'muted' }, 'The first due appears after the next daily check (06:00 India time), up to a week before it is due.'));
+}
+
+function alertList(m: Money) {
+  const todo = pendingTasks(m);
+  const done = m.tasks.filter((t) => t.status !== 'pending').slice(0, 20);
+  const close = (t: Row, status: 'done' | 'cancelled') => async () => {
+    const what = t.kind === 'suspend' ? 'stopped' : 'restarted';
+    if (status === 'done' && !confirm(`Confirm the service has been ${what}? The plan will be marked ${t.kind === 'suspend' ? 'suspended' : 'active'}${t.kind === 'suspend' ? ' and the customer emailed' : ''}.`)) return;
+    if (await save(upd('billing_tasks', t.id, { status }))) money();
+  };
+  const rolling = m.settings.late_flag_rolling_clear === true;
+  return h('section', { class: 'stack' },
+    h('h3', null, 'Tasks to confirm'),
+    empty(todo, 'Nothing to confirm.'),
+    todo.map((t) => h('div', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', null, t.kind === 'suspend' ? 'Stop the service' : 'Restart the service'),
+        h('span', null, subTitle(m, t.subscription_id)), h('span', { class: 'muted' }, customerName(m, m.subs.find((s) => s.id === t.subscription_id)?.customer_id))),
+      h('p', { class: 'muted' }, `${t.note ?? ''} Created ${when(t.created_at)}.`),
+      can('finance', 'edit') && h('div', { class: 'row' },
+        btn(t.kind === 'suspend' ? 'Done: service stopped' : 'Done: service restarted', close(t, 'done'), false),
+        btn('Cancel task', close(t, 'cancelled'))))),
+    done.length > 0 && [h('h4', null, 'Recently closed'),
+      table(['Closed', 'Task', 'Plan', 'Result', 'By'], done.map((t) => [when(t.done_at), t.kind === 'suspend' ? 'Stop' : 'Restart', subTitle(m, t.subscription_id), cap(t.status), m.staff[t.done_by] ?? '']))],
+    h('h3', null, 'Alerts'),
+    table(['When', 'Alert', 'Details'], m.alerts.map((a) => [when(a.created_at), a.kind === 'overdue' ? 'Overdue' : a.kind === 'grace_expired' ? 'Grace ended' : 'Cleared', a.message])),
+    h('p', { class: 'muted' }, `${m.queued} customer email(s) waiting. Automatic sending of these emails is not switched on yet (pending email setup).`),
+    me.role === 'founder' || me.role === 'cofounder' ? h('div', { class: 'item' },
+      h('h4', null, 'Late-payment flag'),
+      h('p', { class: 'muted' }, 'A customer is flagged after 3 missed due dates in 6 months. By default the flag clears once everything overdue is paid.'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rolling, disabled: me.role !== 'founder' && me.role !== 'cofounder', onchange: async (e: Event) => {
+        if (await save(upd('app_settings', 'late_flag_rolling_clear', { value: (e.target as HTMLInputElement).checked }, 'key'))) money();
+      } }), 'Keep the flag until fewer than 3 due dates were missed in the last 6 months')) : null);
 }
 
 // ===== Employees =====
@@ -949,7 +1118,8 @@ function person(p?: Row) {
 
 // ===== History (REQUIREMENTS §28) =====
 const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
-  customers: 'customer', projects: 'project', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
+  customers: 'customer', projects: 'project', offering_policies: 'service payment terms', subscriptions: 'subscription', dues: 'due',
+  billing_tasks: 'billing task', app_settings: 'setting', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
 const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {

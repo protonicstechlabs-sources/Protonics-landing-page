@@ -280,10 +280,11 @@ async function rpc(claims, name, body = {}) {
   if (!fn) throw fail(404, `Function not found: ${name}`, 'PGRST202');
   const names = fn.names ?? [];
   const args = [];
-  const call = names.map((n, i) => {
+  // Like PostgREST, arguments the caller leaves out use the function's defaults.
+  const call = names.map((n, i) => (n in body ? [n, i] : null)).filter(Boolean).map(([n, i]) => {
     const v = body[n];
     args.push(v === undefined || v === null ? null : /json/.test(fn.types[i]) ? JSON.stringify(v) : String(v));
-    return `${id(n)} => $${i + 1}::${fn.types[i]}`;
+    return `${id(n)} => $${args.length}::${fn.types[i]}`;
   }).join(', ');
   const sql = fn.setof
     ? `select coalesce(json_agg(_x), '[]'::json) as j from public.${id(name)}(${call}) _x`

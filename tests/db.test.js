@@ -17,7 +17,7 @@ let db;
 const SUPABASE_STUB = `
   create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
   create schema auth;
-  create table auth.users (id uuid primary key, email text, created_at timestamptz not null default now() - interval '1 day');
+  create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, created_at timestamptz not null default now() - interval '1 day');
   create function auth.jwt() returns jsonb language sql stable as
     $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt() ->> 'sub')::uuid $$;
@@ -457,12 +457,19 @@ describe('money (slice 10)', () => {
     await db.query(`update staff set perms = array_remove(perms, 'finance:view') where user_id = $1`, [ids.employee]);
   });
   it('only founders change a service’s payment policy; existing project terms never change with it', async () => {
+    const live = (await db.query(`select id from offerings where slug = 'live-svc'`)).rows[0].id;
     await db.query(`update staff set perms = perms || '{catalog:edit}' where user_id = $1`, [ids.employee]);
-    expect(await fails(as('employee', `update offerings set payment_policy = '{"trial": false, "advancePct": 30}' where slug = 'live-svc'`))).toMatch(/only_founders_change_policy/);
-    await as('cofounder', `update offerings set payment_policy = '{"trial": true, "trialDays": 21, "balanceDays": 5}' where slug = 'live-svc'`);
+    expect(await fails(as('employee', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": false, "advancePct": 30}')`, [live]))).toMatch(/row-level security/);
+    await as('cofounder', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": true, "trialDays": 21, "balanceDays": 5}')`, [live]);
     expect((await as('founder', `select terms->>'trialDays' as d from projects where id = $1`, [P])).rows[0].d).toBe('14');
-    expect(await fails(as('cofounder', `update offerings set payment_policy = '{"trialDays": 900}' where slug = 'live-svc'`))).toMatch(/check/);
+    expect(await fails(as('cofounder', `update offering_policies set policy = '{"trialDays": 900}' where offering_id = $1`, [live]))).toMatch(/check/);
     await db.query(`update staff set perms = array_remove(perms, 'catalog:edit') where user_id = $1`, [ids.employee]);
+  });
+  it('service payment terms are hidden from visitors and customers', async () => {
+    expect(await fails(as('anon', `select payment_policy from offerings`))).toMatch(/does not exist/);
+    expect(await fails(as('anon', `select * from offering_policies`))).toMatch(/permission denied/);
+    expect((await as('customer', `select * from offering_policies`)).rows).toHaveLength(0);
+    expect((await as('employee', `select * from offering_policies`)).rows).toHaveLength(1);
   });
   it('an employee with finance rights can’t set or change payment terms', async () => {
     await db.query(`update staff set perms = perms || '{finance:view,finance:add,finance:edit}' where user_id = $1`, [ids.employee]);
@@ -476,5 +483,116 @@ describe('money (slice 10)', () => {
   it('every money change is in the history', async () => {
     const { rows } = await db.query(`select distinct entity from audit_log where entity in ('customers','projects','payments','employee_payments','assignments') order by entity`);
     expect(rows.map((r) => r.entity)).toEqual(['assignments', 'customers', 'employee_payments', 'payments', 'projects']);
+  });
+});
+
+describe('recurring billing and overdue (slice 11)', () => {
+  const C = '40000000-0000-0000-0000-000000000001';
+  const S = '40000000-0000-0000-0000-000000000002';
+  const C2 = '40000000-0000-0000-0000-000000000003';
+  const S2 = '40000000-0000-0000-0000-000000000004';
+  const tick = (day) => as('service', `select billing_tick($1::date) as r`, [day]).then((r) => r.rows[0].r);
+  const queued = (subject) => db.query(`select to_email from email_queue where subject like $1`, [subject]).then((r) => r.rows);
+  const status = () => db.query(`select status from subscriptions where id = $1`, [S]).then((r) => r.rows[0].status);
+  beforeAll(async () => {
+    await as('founder', `insert into customers (id, name, email) values ($1, 'Ravi', 'ravi@example.com'), ($2, 'Late Co', 'late@example.com')`, [C, C2]);
+    await as('founder', `insert into subscriptions (id, customer_id, title, amount, interval, bill_timing, starts_on, grace_days)
+      values ($1, $2, 'Chatbot care', 100000, 'monthly', 'before', '2026-01-01', 5)`, [S, C]);
+  });
+
+  it('creates the first due on its date; nothing is overdue yet', async () => {
+    expect(await tick('2026-01-01')).toMatchObject({ dues_created: 1, overdue: 0 });
+    const { rows } = await db.query(`select to_char(due_on, 'YYYY-MM-DD') d, to_char(period_end, 'YYYY-MM-DD') e from dues where subscription_id = $1`, [S]);
+    expect(rows).toEqual([{ d: '2026-01-01', e: '2026-01-31' }]);
+  });
+  it('the day after the due date: customer emailed, team alerted, 5-day grace starts', async () => {
+    expect(await tick('2026-01-02')).toMatchObject({ overdue: 1, suspension_tasks: 0 });
+    expect(await queued('Payment overdue%')).toEqual([{ to_email: 'ravi@example.com' }]);
+    const { rows } = await db.query(`select to_char(grace_ends_on, 'YYYY-MM-DD') g from dues where subscription_id = $1`, [S]);
+    expect(rows[0].g).toBe('2026-01-06');
+    expect((await db.query(`select kind from alerts where subscription_id = $1`, [S])).rows).toEqual([{ kind: 'overdue' }]);
+  });
+  it('grace over and unpaid: one suspension task, and the service is NOT suspended', async () => {
+    expect(await tick('2026-01-07')).toMatchObject({ suspension_tasks: 1 });
+    expect(await tick('2026-01-07')).toMatchObject({ suspension_tasks: 0 });
+    expect(await status()).toBe('active');
+  });
+  it('nobody can mark a service suspended without confirming the task', async () => {
+    expect(await fails(as('founder', `update subscriptions set status = 'suspended' where id = $1`, [S]))).toMatch(/confirm_task_first/);
+    expect(await fails(as('founder', `update subscriptions set starts_on = '2026-01-15' where id = $1`, [S]))).toMatch(/schedule_fixed/);
+    await as('founder', `update subscriptions set amount = 120000 where id = $1`, [S]);
+    await as('founder', `update subscriptions set amount = 100000 where id = $1`, [S]);
+    expect(await status()).toBe('active');
+  });
+  it('confirming the task suspends it and emails the customer that the service stopped', async () => {
+    await as('founder', `update billing_tasks set status = 'done' where subscription_id = $1 and kind = 'suspend'`, [S]);
+    expect(await status()).toBe('suspended');
+    expect(await queued('Service stopped%')).toEqual([{ to_email: 'ravi@example.com' }]);
+    expect((await db.query(`select done_by from billing_tasks where subscription_id = $1`, [S])).rows[0].done_by).toBe(ids.founder);
+    expect(await fails(as('founder', `update billing_tasks set status = 'cancelled' where subscription_id = $1`, [S]))).toMatch(/task_already_closed/);
+  });
+  it('paying the due marks it paid and queues a receipt', async () => {
+    const due = (await db.query(`select id from dues where subscription_id = $1`, [S])).rows[0].id;
+    await as('founder', `insert into payments (due_id, amount, method, paid_on, reference) values ($1, 100000, 'upi', '2026-01-08', 'UTR-SUB1')`, [due]);
+    expect((await db.query(`select to_char(paid_on, 'YYYY-MM-DD') p from dues where id = $1`, [due])).rows[0].p).toBe('2026-01-08');
+    expect(await queued('Payment received%')).toEqual([{ to_email: 'ravi@example.com' }]);
+  });
+  it('all cleared while suspended: a reactivation task; active again only after confirming', async () => {
+    expect(await tick('2026-01-09')).toMatchObject({ reactivation_tasks: 1 });
+    expect(await status()).toBe('suspended');
+    await as('founder', `update billing_tasks set status = 'done' where subscription_id = $1 and kind = 'reactivate'`, [S]);
+    expect(await status()).toBe('active');
+  });
+  it('after reactivation, billing restarts from that day: stopped periods are not billed', async () => {
+    const from = (await db.query(`select to_char(billing_from, 'YYYY-MM-DD') f from subscriptions where id = $1`, [S])).rows[0].f;
+    const later = new Date(Date.parse(from) + 40 * 864e5).toISOString().slice(0, 10);
+    expect((await tick(later)).dues_created).toBeGreaterThan(0);
+    const { rows } = await db.query(`select to_char(period_start, 'YYYY-MM-DD') p from dues where subscription_id = $1 and period_start > '2026-01-01' order by 1`, [S]);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.p >= from)).toBe(true);
+    expect((await tick(later)).dues_created).toBe(0);
+  });
+  it('late-payment flag after 3 missed due dates in 6 months; clears when all are paid', async () => {
+    await as('founder', `insert into subscriptions (id, customer_id, title, amount, interval, bill_timing, starts_on, grace_days)
+      values ($1, $2, 'Weekly posts', 50000, 'weekly', 'before', '2026-03-02', 0)`, [S2, C2]);
+    await tick('2026-03-24');
+    expect((await db.query(`select late_flag from customers where id = $1`, [C2])).rows[0].late_flag).toBe(true);
+    for (const d of (await db.query(`select id from dues where subscription_id = $1 and paid_on is null`, [S2])).rows) {
+      await as('founder', `insert into payments (due_id, amount, method, paid_on) values ($1, 50000, 'bank_transfer', '2026-03-24')`, [d.id]);
+    }
+    await tick('2026-03-25');
+    expect((await db.query(`select late_flag from customers where id = $1`, [C2])).rows[0].late_flag).toBe(false);
+  });
+  it('several overdue dues on one plan raise one suspension task', async () => {
+    const S3 = '40000000-0000-0000-0000-000000000005';
+    await as('founder', `insert into subscriptions (id, customer_id, title, amount, interval, bill_timing, starts_on, grace_days)
+      values ($1, $2, 'Hosting', 30000, 'monthly', 'before', '2026-05-01', 2)`, [S3, C2]);
+    await tick('2026-06-20');
+    expect((await db.query(`select count(*)::int n from billing_tasks where subscription_id = $1`, [S3])).rows[0].n).toBe(1);
+    for (const d of (await db.query(`select id from dues where subscription_id = $1 and paid_on is null`, [S3])).rows) {
+      await as('founder', `insert into payments (due_id, amount, method, paid_on) values ($1, 30000, 'upi', '2026-06-21')`, [d.id]);
+    }
+    await tick('2026-06-21');
+    expect((await db.query(`select status from billing_tasks where subscription_id = $1`, [S3])).rows[0].status).toBe('cancelled');
+  });
+  it('dues change only through payments; deleting a payment makes its due unpaid again', async () => {
+    const S3 = '40000000-0000-0000-0000-000000000005';
+    const due = (await db.query(`select id from dues where subscription_id = $1 order by due_on limit 1`, [S3])).rows[0].id;
+    expect((await as('founder', `update dues set paid_on = null where id = $1 returning id`, [due])).rows).toHaveLength(0);
+    expect(await fails(as('founder', `update subscriptions set billing_from = '2027-01-01' where id = $1`, [S3]))).toMatch(/confirm_task_first/);
+    await as('founder', `delete from payments where due_id = $1`, [due]);
+    expect((await db.query(`select paid_on from dues where id = $1`, [due])).rows[0].paid_on).toBeNull();
+  });
+  it('labels: customers who missed a due date have no good history; only finance staff see labels', async () => {
+    const { rows } = await as('founder', `select id, verified, good_history from customer_labels where id in ($1, $2) order by id`, [C, C2]);
+    expect(rows.map((r) => r.good_history)).toEqual([false, false]);
+    expect(rows.every((r) => r.verified === false)).toBe(true);
+    expect((await as('employee', `select * from customer_labels`)).rows).toHaveLength(0);
+  });
+  it('only the server can run the billing check or read the email queue', async () => {
+    expect(await as('service', `select billing_tick(null) as r`).then((r) => r.rows[0].r)).toHaveProperty('dues_created');
+    expect(await fails(as('anon', `select billing_tick()`))).toMatch(/permission denied/);
+    expect(await fails(as('founder', `select billing_tick()`))).toMatch(/permission denied/);
+    expect(await fails(as('anon', `select * from email_queue`))).toMatch(/permission denied/);
   });
 });
