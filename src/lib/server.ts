@@ -17,11 +17,25 @@ export async function humanCheck(form: FormData, ip: string) {
   return Boolean(((await r.json()) as { success?: boolean }).success);
 }
 
-// Rate limits key on a keyed hash, so raw IP addresses are never stored.
-export async function ipHash(ip: string) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.IP_HASH_SALT || 'dev-salt'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(ip));
+async function hmac(secret: string, text: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text));
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join(''); // hex encoding, taste-skill-ignore
+}
+
+// Rate limits key on a keyed hash, so raw IP addresses are never stored.
+export const ipHash = (ip: string) => hmac(env.IP_HASH_SALT || 'dev-salt', ip);
+
+// Draft preview (slice 9): a 10-minute cookie "<expiry>.<signature>" that only this server can sign.
+export const PREVIEW_SECONDS = 600;
+export async function previewCookie() {
+  const exp = String(Date.now() + PREVIEW_SECONDS * 1000);
+  return `${exp}.${await hmac(env.SUPABASE_SERVICE_ROLE_KEY, `preview:${exp}`)}`;
+}
+export async function previewOk(value?: string) {
+  const [exp, sig] = (value ?? '').split('.');
+  return Boolean(env.SUPABASE_SERVICE_ROLE_KEY && sig && Number(exp) > Date.now()
+    && sig === (await hmac(env.SUPABASE_SERVICE_ROLE_KEY, `preview:${exp}`)));
 }
 
 export const clientIp = (req: Request) => req.headers.get('cf-connecting-ip') ?? '0.0.0.0';

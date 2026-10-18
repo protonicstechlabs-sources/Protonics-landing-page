@@ -75,6 +75,16 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   .panel { display: grid; gap: var(--gap); margin-top: 8px; }
   .panel h2 { font-size: var(--step-lead); letter-spacing: -0.02em; }
   .item { background: var(--surface); padding: var(--pad); display: grid; gap: 10px; }
+  .sec-list { display: grid; gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+  .sec { grid-template-columns: auto 1fr auto; align-items: center; padding: 14px var(--pad); }
+  .sec[draggable="true"] { cursor: grab; }
+  .sec--hidden .sec-text { opacity: 0.55; }
+  .sec-text { display: grid; gap: 2px; min-width: 0; }
+  .sec-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grip { color: var(--muted); letter-spacing: -2px; user-select: none; }
+  .sec-actions .btn { min-height: 40px; padding: 0 14px; }
+  .publish input[type="datetime-local"] { min-height: 44px; padding: 0 10px; border: 0; background: var(--surface); }
+  @media (max-width: 700px) { .sec { grid-template-columns: auto 1fr; } .sec-actions { grid-column: 1 / -1; } }
   .urgent { background: var(--danger); color: var(--bg); padding: 2px 10px; border-radius: 999px; font-weight: 500; font-size: var(--step-small); }
   .item dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
   .item dt { color: var(--muted); }

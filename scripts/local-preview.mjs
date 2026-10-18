@@ -43,7 +43,7 @@ const SUPABASE_STUB = `
     $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt() ->> 'sub')::uuid $$;
   create schema storage;
-  create table storage.buckets (id text primary key, name text, public boolean);
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
   alter table storage.objects enable row level security;
   grant usage on schema public, auth, storage to anon, authenticated, service_role;
@@ -64,12 +64,37 @@ const fresh = !existsSync(`${LOCAL}/ready`);
 if (fresh) rmSync(`${LOCAL}/pgdata`, { recursive: true, force: true });
 const db = new PGlite(`${LOCAL}/pgdata`);
 if (fresh) await setup();
+await migrate();
+
+// Applies migrations added since the local database was created (e.g. 0002_editor.sql).
+async function migrate() {
+  await db.exec(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz default now())`);
+  const dir = `${ROOT}supabase/migrations/`;
+  const done = new Set((await db.query(`select name from schema_migrations`)).rows.map((r) => r.name));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  if (!done.size) { // databases made before this tracking existed: 0001 is already in
+    await db.query(`insert into schema_migrations (name) values ($1)`, [files[0]]);
+    done.add(files[0]);
+  }
+  for (const f of files.filter((x) => !done.has(x))) {
+    await db.transaction(async (tx) => {
+      await tx.exec(readFileSync(dir + f, 'utf8'));
+      await tx.query(`insert into schema_migrations (name) values ($1)`, [f]);
+    });
+    console.log(`Local database: applied ${f}`);
+  }
+}
 
 async function setup() {
   console.log('Setting up the local database (first run only)…');
   await db.exec(SUPABASE_STUB);
   const dir = `${ROOT}supabase/migrations/`;
-  for (const f of readdirSync(dir).sort()) await db.exec(readFileSync(dir + f, 'utf8'));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  await db.exec(`create table schema_migrations (name text primary key, applied_at timestamptz default now())`);
+  for (const f of files) {
+    await db.exec(readFileSync(dir + f, 'utf8'));
+    await db.query(`insert into schema_migrations (name) values ($1)`, [f]);
+  }
 
   const seed = JSON.parse(readFileSync(`${ROOT}supabase/seed.json`, 'utf8'));
   const cat = {};
@@ -213,7 +238,15 @@ async function rest(req, claims, path, params, body) {
       const list = Array.isArray(body) ? body : [body];
       const keys = [...new Set(list.flatMap(Object.keys))].map(id).join(', ');
       args.push(JSON.stringify(list));
-      const sql = `insert into public.${id(table)} as t (${keys}) select ${keys} from json_populate_recordset(null::public.${id(table)}, $1::json) returning t.*`;
+      let upsert = '';
+      if (prefer.includes('resolution=merge-duplicates')) {
+        const pk = params.get('on_conflict')?.split(',').map(id) ?? (await tx.query(
+          `select a.attname from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+           where i.indrelid = $1::regclass and i.indisprimary`, [`public.${table}`])).rows.map((r) => id(r.attname));
+        const cols = keys.split(', ').filter((k) => !pk.includes(k));
+        upsert = `on conflict (${pk.join(', ')}) do ${cols.length ? `update set ${cols.map((k) => `${k} = excluded.${k}`).join(', ')}` : 'nothing'}`;
+      }
+      const sql = `insert into public.${id(table)} as t (${keys}) select ${keys} from json_populate_recordset(null::public.${id(table)}, $1::json) ${upsert} returning t.*`;
       rows = (await tx.query(`with _w as (${sql}) select coalesce(json_agg(_w), '[]'::json) as j from _w`, args)).rows[0].j;
     } else if (req.method === 'PATCH') {
       args.push(JSON.stringify(body));
@@ -232,7 +265,7 @@ async function rest(req, claims, path, params, body) {
     if (req.method === 'HEAD') return { status: 200, headers };
     if (req.method !== 'GET' && !wantRows) return { status: req.method === 'POST' ? 201 : 204, headers };
     if (one) {
-      if (rows.length !== 1) throw fail(406, 'JSON object requested, multiple (or no) rows returned', 'PGRST116');
+      if (rows.length !== 1) throw Object.assign(fail(406, 'JSON object requested, multiple (or no) rows returned', 'PGRST116'), { detail: `The result contains ${rows.length} rows` });
       return { status: 200, headers, body: rows[0] };
     }
     return { status: req.method === 'POST' ? 201 : 200, headers, body: rows };

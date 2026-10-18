@@ -1,6 +1,7 @@
 // Admin portal client. The database (row-level security + has_perm) is the lock; `can` below only hides
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
 import { sb as client, token } from './auth';
+import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -44,6 +45,7 @@ const AREAS: [string, string, string[]][] = [
   ['reviews', 'Reviews', ['view', 'approve', 'delete']],
   ['catalog', 'Catalog', ['view', 'add', 'edit', 'delete']],
   ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
+  ['editor', 'Website', ['view', 'edit']],
   ['employees', 'Employees', ['view', 'manage']],
   ['history', 'History', ['view']],
 ];
@@ -143,7 +145,7 @@ async function start() {
 // ===== Areas =====
 const panel = () => q('[data-panel]');
 const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, employees, history, account };
+const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]), ['account', 'Your password']];
 
 async function route() {
@@ -330,6 +332,171 @@ async function files(o: Row): Promise<HTMLElement> {
   return box;
 }
 
+// ===== Website editor (slice 9, REQUIREMENTS §16): homepage sections, drafts, preview, publish, restore =====
+// Drafts are saved by anyone with editor:edit; publishing and restoring are founder/co-founder only (database-enforced).
+let draft: Section[] = [];
+let dirty = false;
+
+const styleName = (s: Section) => STYLES[s.style]?.label.split(':')[0] ?? s.style;
+const summary = (s: Section) => {
+  const first = STYLES[s.style]?.fields.find((f) => f.kind === 'text' || f.kind === 'textarea');
+  return first ? String(s.fields[first.name] ?? '').slice(0, 60) : '';
+};
+const newId = () => `s${Math.random().toString(36).slice(2, 8)}`;
+
+async function website() {
+  const [d, v, who] = await Promise.all([
+    sb.from('page_drafts').select('*').eq('page', 'home').maybeSingle(),
+    sb.from('page_versions').select('*').eq('page', 'home').order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(50),
+    names('staff', 'name', 'user_id'),
+  ]);
+  if (d.error || v.error) return msg(why((d.error ?? v.error).message));
+  const versions: Row[] = v.data ?? [];
+  const live = versions.find((x) => isLive(x));
+  draft = structuredClone(d.data?.sections ?? live?.sections ?? DEFAULT_SECTIONS);
+  dirty = false;
+  const edit = can('editor', 'edit');
+  const pub = can('editor', 'publish');
+  const note = status();
+  note.textContent = d.data ? `Draft last saved ${when(d.data.updated_at)} by ${who[d.data.updated_by] ?? 'a staff member'}.`
+    : live ? 'No draft yet: this is the live page.' : 'Nothing published yet: this is the built-in homepage.';
+  const listBox = h('ol', { class: 'sec-list' });
+  const editBox = h('div');
+  const mark = () => { dirty = true; note.textContent = 'Unsaved changes.'; };
+
+  const saveDraft = async () => {
+    const problems = validate(draft);
+    if (problems.length) return msg(problems.slice(0, 5).join(' ')), false;
+    const ok = await save(sb.from('page_drafts').upsert({ page: 'home', sections: draft }).select());
+    if (ok) { dirty = false; note.textContent = 'Draft saved.'; }
+    return Boolean(ok);
+  };
+
+  // One way to reorder for both drag-and-drop and the ↑ ↓ buttons (the keyboard route).
+  const reorder = (from: number, to: number, focus?: string) => {
+    if (to < 0 || to >= draft.length || from === to) return;
+    draft.splice(to, 0, draft.splice(from, 1)[0]);
+    mark(); renderList();
+    if (focus) q<HTMLButtonElement>(`[data-move="${to}-${focus}"]`, listBox)?.focus();
+  };
+  const renderList = () => {
+    listBox.replaceChildren(...draft.map((s, i) => {
+      const move = (to: number) => reorder(i, to, to < i ? 'up' : 'down');
+      const li = h('li', { class: `item sec${s.visible ? '' : ' sec--hidden'}`, draggable: edit ? 'true' : null, 'data-i': i },
+        edit && h('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⋮⋮'),
+        h('div', { class: 'sec-text' }, h('strong', null, styleName(s)), h('span', { class: 'muted' }, summary(s) || ' ')),
+        h('div', { class: 'row sec-actions' },
+          edit && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.visible, onchange: (e: Event) => { s.visible = (e.target as HTMLInputElement).checked; mark(); renderList(); } }), 'Shown'),
+          edit && h('button', { class: 'btn btn--quiet', type: 'button', 'data-move': `${i}-up`, 'aria-label': `Move ${styleName(s)} up`, disabled: i === 0, onclick: () => move(i - 1) }, '↑'),
+          edit && h('button', { class: 'btn btn--quiet', type: 'button', 'data-move': `${i}-down`, 'aria-label': `Move ${styleName(s)} down`, disabled: i === draft.length - 1, onclick: () => move(i + 1) }, '↓'),
+          btn(edit ? 'Edit' : 'View', () => fields(s)),
+          edit && btn('Remove', () => { if (confirm(`Remove “${styleName(s)}” from the draft?`)) { draft.splice(i, 1); mark(); renderList(); editBox.replaceChildren(); } })));
+      // Native drag and drop; the ↑ ↓ buttons are the keyboard way to do the same.
+      li.addEventListener('dragstart', (e) => e.dataTransfer?.setData('text/plain', String(i)));
+      li.addEventListener('dragover', (e) => e.preventDefault());
+      li.addEventListener('drop', (e) => { e.preventDefault(); reorder(Number(e.dataTransfer?.getData('text/plain')), i); });
+      return li;
+    }));
+  };
+
+  const fields = (s: Section) => {
+    const st = STYLES[s.style];
+    const box = h('form', { class: 'form', novalidate: true },
+      h('h3', null, styleName(s)),
+      h('fieldset', { disabled: !edit }, st.fields.map((f) => {
+        const id = `sf-${f.name}`;
+        const val = s.fields[f.name];
+        const text = f.kind === 'pairs' ? (val ?? []).map((p: Row) => `${p.title} | ${p.text}`).join('\n')
+          : f.kind === 'list' ? (val ?? []).join('\n') : val ?? '';
+        const long = f.kind === 'textarea' || f.kind === 'pairs' || f.kind === 'list';
+        const el = long ? h('textarea', { id, name: f.name, value: text, maxlength: f.kind === 'textarea' ? f.max : null })
+          : h('input', { id, name: f.name, value: text, maxlength: f.max, type: f.kind === 'image' ? 'url' : 'text' });
+        const upload = f.kind === 'image' && edit && h('label', { class: 'btn btn--quiet' }, 'Upload a picture',
+          h('input', { type: 'file', class: 'sr-only', accept: 'image/jpeg,image/png,image/webp', onchange: async (e: Event) => {
+            const file = (e.target as HTMLInputElement).files?.[0];
+            if (!file) return;
+            if (file.size > 5e6) return msg('Please choose a picture under 5 MB.');
+            const path = `home/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]+/g, '-')}`;
+            const up = await sb.storage.from('site-media').upload(path, file, { contentType: file.type });
+            if (up.error) return msg('The upload failed. Please try again.');
+            (el as HTMLInputElement).value = sb.storage.from('site-media').getPublicUrl(path).data.publicUrl;
+          } }));
+        return h('div', { class: long ? 'field field--full' : 'field' }, h('label', { for: id }, f.label), el, upload, f.help && h('span', { class: 'help' }, f.help));
+      })),
+      edit && h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Apply to draft'), btn('Close', () => editBox.replaceChildren())));
+    onSubmit(box, async (f) => {
+      for (const fd of st.fields) {
+        const raw = (f[fd.name] ?? '').trim();
+        const lines = raw.split('\n').map((x) => x.trim()).filter(Boolean);
+        s.fields[fd.name] = fd.kind === 'pairs' ? lines.map((l) => { const [title, ...rest] = l.split('|'); return { title: title.trim(), text: rest.join('|').trim() }; })
+          : fd.kind === 'list' ? lines : raw;
+      }
+      const problems = validate(draft);
+      if (problems.length) return msg(problems.slice(0, 5).join(' '));
+      mark(); renderList(); editBox.replaceChildren(); msg();
+    });
+    editBox.replaceChildren(box);
+    q<HTMLElement>('input, textarea', box)?.focus();
+  };
+
+  const adder = edit && (() => {
+    const pick = opts(Object.entries(STYLES).map(([k, st]) => [k, st.label.split(':')[0]] as [string, string]), 'text', { 'aria-label': 'Section style', class: 'inline' });
+    return h('div', { class: 'row' }, pick, btn('Add section', () => {
+      const style = (pick as HTMLSelectElement).value;
+      if (STYLES[style].once && draft.some((s) => s.style === style)) return msg(`“${STYLES[style].label.split(':')[0]}” is already on the page.`);
+      const s: Section = { id: newId(), style, visible: true, fields: emptyFields(style) };
+      draft.push(s); mark(); renderList(); fields(s);
+    }, false));
+  })();
+
+  const at = h('input', { type: 'datetime-local', name: 'at', 'aria-label': 'Publish at (IST)' }) as HTMLInputElement;
+  const publish = async (when_: string | null) => {
+    const problems = validate(draft);
+    if (problems.length) return msg(problems.slice(0, 5).join(' '));
+    if (dirty && !(await saveDraft())) return;
+    const publish_at = when_ ?? new Date().toISOString();
+    if (await save(sb.from('page_versions').insert({ page: 'home', sections: draft, publish_at }).select())) {
+      await website();
+      q('[role="status"]', panel()).textContent = when_ ? `Scheduled for ${when(publish_at)}.` : 'Published. The live homepage now shows this version.';
+    }
+  };
+
+  show(
+    h('div', { class: 'row' }, h('h2', null, 'Website: homepage'), h('a', { class: 'link', href: '/', target: '_blank', rel: 'noopener' }, 'Open the live page')),
+    !edit && h('p', null, 'You can view the homepage sections but not change them.'),
+    note,
+    h('div', { class: 'row' },
+      edit && btn('Save draft', saveDraft, false),
+      btn('Preview', async () => {
+        if (edit && dirty && !(await saveDraft())) return;
+        const res = await fetch('/api/admin/preview', { method: 'POST', headers: { authorization: `Bearer ${await token()}` } });
+        if (!res.ok) return msg('Preview isn’t available. Please sign in again.');
+        open('/?preview=1', '_blank', 'noopener');
+      }),
+      edit && live && btn('Discard draft', async () => {
+        if (!confirm('Replace the draft with the live page? Unsaved and saved draft changes will be lost.')) return;
+        draft = structuredClone(live.sections);
+        if (await saveDraft()) await website();
+      })),
+    pub && h('div', { class: 'row publish' },
+      btn('Publish now', () => confirm('Publish this draft to the live homepage?') && publish(null), false),
+      at, btn('Schedule', () => (at.value ? publish(fromLocal(at.value)) : msg('Pick the date and time to publish (India time).')))),
+    !pub && edit && h('p', { class: 'muted' }, 'Only the founders can publish. Save your draft and ask them to review it.'),
+    listBox, adder, editBox,
+    h('section', { class: 'stack' }, h('h2', null, 'Published versions'),
+      empty(versions, 'Nothing published yet.'),
+      versions.map((x) => h('div', { class: 'item row' },
+        h('strong', null, isLive(x) ? (x === live ? 'Live now' : 'Earlier') : 'Scheduled'),
+        h('span', { class: 'muted' }, `${when(x.publish_at)} · by ${who[x.published_by] ?? 'a staff member'}${x.restored_from ? ` · restored from #${x.restored_from}` : ''}`),
+        h('span', { class: 'tag' }, `#${x.id}`),
+        pub && x !== live && isLive(x) && btn('Restore', async () => {
+          if (!confirm(`Make version #${x.id} live again? This publishes a copy now; nothing else changes.`)) return;
+          if (await save(sb.from('page_versions').insert({ page: 'home', sections: x.sections, restored_from: x.id }).select())) await website();
+        })))),
+  );
+  renderList();
+}
+
 // ===== Employees =====
 function grid(perms: string[]) {
   return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
@@ -380,7 +547,7 @@ function person(p?: Row) {
 }
 
 // ===== History (REQUIREMENTS §28) =====
-const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry' };
+const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version' };
 const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {

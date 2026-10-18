@@ -22,7 +22,7 @@ const SUPABASE_STUB = `
     $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt() ->> 'sub')::uuid $$;
   create schema storage;
-  create table storage.buckets (id text primary key, name text, public boolean);
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
   alter table storage.objects enable row level security;
   grant usage on schema public, auth, storage to anon, authenticated, service_role;
@@ -342,5 +342,61 @@ describe('product files', () => {
     const add = (id, path) => as('employee', `insert into offering_files (offering_id, name, storage_path) values ($1, 'f.zip', $2) returning id`, [id, path]);
     expect((await add('10000000-0000-0000-0000-000000000009', 'p/1.zip')).rows).toHaveLength(1);
     expect(await fails(add('10000000-0000-0000-0000-000000000004', 'p/2.zip'))).toMatch(/row-level security/);
+  });
+});
+
+describe('website editor (slice 9)', () => {
+  const sections = (title) => JSON.stringify([{ id: 'a', style: 'hero', visible: true, fields: { title } }]);
+  const publish = (who, title, at = 'now()') =>
+    as(who, `insert into page_versions (page, sections, publish_at) values ('home', $1, ${at}) returning id, published_by`, [sections(title)]);
+  const live = (who = 'anon') =>
+    as(who, `select sections->0->'fields'->>'title' as t from page_versions where page = 'home' order by publish_at desc, id desc limit 1`).then((r) => r.rows[0]?.t);
+
+  it('founder publishes; the version is stamped with who published it', async () => {
+    const { rows } = await publish('founder', 'First');
+    expect(rows[0].published_by).toBe(ids.founder);
+    expect(await live()).toBe('First');
+  });
+  it('a scheduled version stays hidden from visitors until its time', async () => {
+    await publish('founder', 'Later', `now() + interval '1 day'`);
+    expect(await live()).toBe('First');
+    expect((await as('founder', `select count(*)::int as n from page_versions where publish_at > now()`)).rows[0].n).toBe(1);
+  });
+  it('visitors cannot read drafts or publish', async () => {
+    expect(await fails(as('anon', `select * from page_drafts`))).toMatch(/permission denied/);
+    expect(await fails(publish('anon', 'Hack'))).toMatch(/permission denied|row-level/);
+  });
+  it('an employee with editor:edit saves drafts but can never publish', async () => {
+    await db.query(`update staff set perms = perms || '{editor:view,editor:edit}' where user_id = $1`, [ids.employee]);
+    const r = await as('employee', `insert into page_drafts (page, sections) values ('home', $1) returning updated_by`, [sections('Draft')]);
+    expect(r.rows[0].updated_by).toBe(ids.employee);
+    expect(await fails(publish('employee', 'Nope'))).toMatch(/row-level security/);
+  });
+  it('an employee without editor rights cannot touch drafts', async () => {
+    await db.query(`update staff set perms = '{reviews:view,reviews:approve}' where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `update page_drafts set sections = '[]' returning page`)).rows).toHaveLength(0);
+  });
+  it('published versions can never be changed or deleted, even by the founder', async () => {
+    expect((await as('founder', `update page_versions set sections = '[]' returning id`)).rows).toHaveLength(0);
+    expect((await as('founder', `delete from page_versions returning id`)).rows).toHaveLength(0);
+  });
+  it('restore publishes a copy and leaves enquiries, reviews and staff untouched', async () => {
+    const count = async () => (await db.query(`select (select count(*) from enquiries) e, (select count(*) from reviews) r,
+      (select md5(string_agg(s::text, ',' order by user_id)) from staff s) st`)).rows[0];
+    const before = await count();
+    const old = (await db.query(`select id from page_versions order by id limit 1`)).rows[0].id;
+    await as('founder', `insert into page_versions (page, sections, restored_from) select page, sections, id from page_versions where id = $1`, [old]);
+    expect(await live()).toBe('First');
+    expect(await count()).toEqual(before);
+  });
+  it('every editor change is in the history', async () => {
+    const { rows } = await db.query(`select entity, count(*)::int n from audit_log where entity in ('page_drafts', 'page_versions') group by entity order by entity`);
+    expect(rows.map((r) => r.entity)).toEqual(['page_drafts', 'page_versions']);
+  });
+  it('the site-media bucket is public and only editor staff upload to it', async () => {
+    expect((await db.query(`select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'site-media'`)).rows)
+      .toEqual([{ public: true, file_size_limit: 5242880, allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp'] }]);
+    expect(await fails(as('customer', `insert into storage.objects (bucket_id, name) values ('site-media', 'x.png')`))).toMatch(/row-level security/);
+    expect((await as('founder', `insert into storage.objects (bucket_id, name) values ('site-media', 'y.png') returning id`)).rows).toHaveLength(1);
   });
 });

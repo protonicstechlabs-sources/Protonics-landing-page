@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env } from 'cloudflare:workers';
 import seed from '../../supabase/seed.json';
+import { DEFAULT_SECTIONS, validate, type Section } from './sections';
 
 export type Category = { id: string; kind: string; slug: string; name: string; summary: string | null; sort: number };
 export type Offering = {
@@ -70,4 +71,17 @@ export async function verifiedCustomer(request: Request) {
   if (!data.user) return null;
   const { data: ok } = await userDb(token).rpc('customer_ok');
   return ok ? { user: data.user, token } : null;
+}
+
+// Homepage sections (slice 9): the newest published version, or the staff draft for a preview.
+// Anything missing or invalid falls back to today's homepage, so the page can't break.
+export async function homeSections(preview = false): Promise<Section[]> {
+  if (!configured) return DEFAULT_SECTIONS;
+  if (preview) {
+    const { data } = await serverDb().from('page_drafts').select('sections').eq('page', 'home').maybeSingle();
+    if (data?.sections && validate(data.sections).length === 0) return data.sections;
+  }
+  const { data } = await publicDb().from('page_versions').select('sections').eq('page', 'home')
+    .order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
+  return data?.sections && validate(data.sections).length === 0 ? data.sections : DEFAULT_SECTIONS;
 }

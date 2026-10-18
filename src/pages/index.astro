@@ -2,10 +2,20 @@
 import Site from '../layouts/Site.astro';
 import FlowBoard from '../components/FlowBoard.astro';
 import EnquiryForm from '../components/EnquiryForm.astro';
-import { catalog, reviews, work } from '../lib/db';
+import { catalog, homeSections, reviews, work } from '../lib/db';
+import { previewOk } from '../lib/server';
+import { countify, safeLink } from '../lib/sections';
 import { stars } from '../lib/stars';
 
-const [{ categories, offerings }, posts, approved] = await Promise.all([catalog(), work(), reviews()]);
+// ?preview shows the staff draft, only with a valid preview cookie set from /admin (REQUIREMENTS §16).
+const preview = Astro.url.searchParams.has('preview') && (await previewOk(Astro.cookies.get('pv')?.value));
+if (preview) {
+  Astro.response.headers.set('cache-control', 'private, no-store');
+  Astro.response.headers.set('x-robots-tag', 'noindex');
+}
+const [{ categories, offerings }, posts, approved, sections] = await Promise.all([catalog(), work(), reviews(), homeSections(preview)]);
+const shown = sections.filter((s) => s.visible);
+const enquiryHref = shown.some((s) => s.style === 'enquiry') ? '#enquiry' : '/enquiry';
 const svcCats = categories.filter((c) => c.kind === 'service' || c.slug === 'technical-products');
 // Homepage tiles name the featured services of each group (all of them if none are featured).
 const itemsOf = (id: string) => {
@@ -22,146 +32,190 @@ const typeName = { hardware: 'Hardware', software: 'Software', integrated: 'Hard
 const labelName = { client: 'Client', verified: 'Verified user', public: 'Public' } as const;
 ---
 <Site>
-  <section class="board hero" aria-labelledby="hero-title">
-    <div class="tile hero-head">
-      <h1 id="hero-title" data-reveal>Helping businesses grow through technology.</h1>
-      <div>
-        <p data-reveal style="--i:1">We build AI agents, websites, apps and technical products that take repetitive work off your hands.</p>
-        <div class="hero-actions" data-reveal style="--i:2">
-          <a class="btn" href="#enquiry">Tell us about your project <Fragment set:html={arrow} /></a>
-          <a class="btn btn--quiet" href="/services">See our services</a>
-        </div>
-      </div>
-    </div>
-    <FlowBoard />
-    <div class="benefits">
-      <div class="tile benefit" data-reveal style="--i:2"><h2>Automate repetitive work</h2><p>Let software do the tasks you repeat every day.</p></div>
-      <div class="tile benefit" data-reveal style="--i:3"><h2>Reply to customers faster</h2><p>Answers on WhatsApp and email, even after hours.</p></div>
-      <div class="tile benefit" data-reveal style="--i:4"><h2>Better digital experiences</h2><p>Websites and apps your customers enjoy using.</p></div>
-      <div class="tile benefit" data-reveal style="--i:5"><h2>Solve practical problems</h2><p>Technology picked for your business, not for show.</p></div>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="svc-title">
-    <div class="section-head">
-      <h2 id="svc-title" data-reveal>What we can build for you</h2>
-      <p data-reveal style="--i:1">Start with one thing or combine them. More services are added as Protonics grows.</p>
-    </div>
-    <div class="board">
-      {svcCats.map((c, i) => (
-        <a class={`tile go-tile svc ${shapes[i] ?? 'svc--d'}`} href={c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
-          <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
-          <h3>{c.name}</h3>
-          {c.summary && <p>{c.summary}</p>}
-          {i === 0 && (
-            <div class="chat" data-ui aria-label="Example WhatsApp conversation with an AI agent">
-              <div class="bubble bubble--in">Hi, are you open on Sunday?<small>Customer · 9:14 pm</small></div>
-              <div class="bubble bubble--out">Yes, 11 am to 10 pm. Would you like to book a table?<small>AI agent · 9:14 pm</small></div>
-              <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
+  {preview && <p class="preview-bar" role="status">Preview of the draft. Visitors still see the published page.</p>}
+  {shown.map((s) => {
+    const v = s.fields;
+    const hid = `h-${s.id}`;
+    return <Fragment>
+      {s.style === 'hero' && (
+        <section class="board hero" aria-labelledby={hid}>
+          <div class="tile hero-head">
+            <h1 id={hid} data-reveal>{v.title}</h1>
+            <div>
+              {v.text && <p data-reveal style="--i:1">{v.text}</p>}
+              <div class="hero-actions" data-reveal style="--i:2">
+                <a class="btn" href={enquiryHref}>{v.button || 'Tell us about your project'} <Fragment set:html={arrow} /></a>
+                <a class="btn btn--quiet" href="/services">See our services</a>
+              </div>
+            </div>
+          </div>
+          <FlowBoard />
+          {v.benefits?.length > 0 && (
+            <div class="benefits">
+              {v.benefits.map((b: { title: string; text: string }, i: number) => (
+                <div class="tile benefit" data-reveal style={`--i:${i + 2}`}><h2>{b.title}</h2>{b.text && <p>{b.text}</p>}</div>
+              ))}
             </div>
           )}
-          {itemsOf(c.id).length > 0 ? <ul class="inline-list">{itemsOf(c.id).map((o) => <li>{o.name}</li>)}</ul>
-            : c.kind === 'product' && <p class="inline-list">Coming soon</p>}
-        </a>
-      ))}
-      <div class="tile svc svc--more" data-reveal style="--i:4">
-        <h3>Need something not listed?</h3>
-        <a class="btn btn--light" href="#enquiry">Ask us</a>
-      </div>
-    </div>
-  </section>
+        </section>
+      )}
 
-  <section class="section" aria-labelledby="how-title">
-    <div class="section-head">
-      <h2 id="how-title" data-reveal>How working with us goes</h2>
-      <p data-reveal style="--i:1">No login, no long forms. Ideas, scope and price are shared with you on WhatsApp.</p>
-    </div>
-    <ol class="board steps">
-      <li class="tile step" data-reveal><h3>You tell us what you need</h3><p>Use the form or WhatsApp.</p></li>
-      <li class="tile step" data-reveal style="--i:1"><h3>We review it</h3><p>Every request is read by the team.</p></li>
-      <li class="tile step" data-reveal style="--i:2"><h3>We talk</h3><p>A call or a meeting to understand the problem. Calls need <strong data-count="24">24</strong> hours’ notice; meeting in person needs <strong data-count="36">36</strong>, Chennai only.</p></li>
-      <li class="tile step" data-reveal style="--i:3"><h3>Ideas, scope and price</h3><p>Shared with you on WhatsApp.</p></li>
-      <li class="tile step" data-reveal style="--i:4"><h3>Work starts</h3><p>After you approve and pay the agreed advance.</p></li>
-    </ol>
-  </section>
+      {s.style === 'services' && (
+        <section class="section" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            {v.text && <p data-reveal style="--i:1">{v.text}</p>}
+          </div>
+          <div class="board">
+            {svcCats.map((c, i) => (
+              <a class={`tile go-tile svc ${shapes[i] ?? 'svc--d'}`} href={c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
+                <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
+                <h3>{c.name}</h3>
+                {c.summary && <p>{c.summary}</p>}
+                {i === 0 && (
+                  <div class="chat" data-ui aria-label="Example WhatsApp conversation with an AI agent">
+                    <div class="bubble bubble--in">Hi, are you open on Sunday?<small>Customer · 9:14 pm</small></div>
+                    <div class="bubble bubble--out">Yes, 11 am to 10 pm. Would you like to book a table?<small>AI agent · 9:14 pm</small></div>
+                    <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
+                  </div>
+                )}
+                {itemsOf(c.id).length > 0 ? <ul class="inline-list">{itemsOf(c.id).map((o) => <li>{o.name}</li>)}</ul>
+                  : c.kind === 'product' && <p class="inline-list">Coming soon</p>}
+              </a>
+            ))}
+            <div class="tile svc svc--more" data-reveal style="--i:4">
+              <h3>Need something not listed?</h3>
+              <a class="btn btn--light" href={enquiryHref}>Ask us</a>
+            </div>
+          </div>
+        </section>
+      )}
 
-  <section class="section" aria-labelledby="prod-title">
-    <div class="section-head">
-      <h2 id="prod-title" data-reveal>Products</h2>
-      {products.length > 0 && <a class="link" href="/products" data-reveal style="--i:1">All products</a>}
-    </div>
-    <div class="board">
-      {featuredProducts.length ? featuredProducts.map((p, i) => (
-        <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i}`}>
-          <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
-          {p.images[0] && <img src={p.images[0]} alt="" width="640" height="400" loading="lazy" class="tile-img">}
-          <h3>{p.name}</h3>
-          <p class="muted">{p.product_type ? typeName[p.product_type] : 'Product'}</p>
-        </a>
-      )) : (
-        <div class="tile empty span-12" data-reveal>
-          <h3>Products are coming soon</h3>
-          <p class="muted">Hardware, software, and both together. Need something built now? <a href="#enquiry">Tell us about your project</a>.</p>
+      {s.style === 'how' && (
+        <section class="section" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            {v.text && <p data-reveal style="--i:1">{v.text}</p>}
+          </div>
+          <ol class="steps">
+            {(v.steps ?? []).map((st: { title: string; text: string }, i: number) => (
+              <li class="tile step" data-reveal style={`--i:${i};--h:${220 + i * 55}px`}><h3>{st.title}</h3>{st.text && <p set:html={countify(st.text)} />}</li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {s.style === 'products' && (
+        <section class="section" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            {products.length > 0 && <a class="link" href="/products" data-reveal style="--i:1">All products</a>}
+          </div>
+          <div class="board">
+            {featuredProducts.length ? featuredProducts.map((p, i) => (
+              <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i}`}>
+                <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
+                {p.images[0] && <img src={p.images[0]} alt="" width="640" height="400" loading="lazy" class="tile-img">}
+                <h3>{p.name}</h3>
+                <p class="muted">{p.product_type ? typeName[p.product_type] : 'Product'}</p>
+              </a>
+            )) : (
+              <div class="tile empty span-12" data-reveal>
+                <h3>Products are coming soon</h3>
+                <p class="muted">Hardware, software, and both together. Need something built now? <a href={enquiryHref}>Tell us about your project</a>.</p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {s.style === 'work' && featuredWork.length > 0 && (
+        <section class="work-band" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            <a class="link" href="/work" data-reveal style="--i:1">All projects</a>
+          </div>
+          <div class="wall" data-reveal style="--i:2">
+            {featuredWork.map((p) => (
+              <a href={`/work/${p.slug}`} class="wall-item">
+                {p.images[0] && <img src={p.images[0]} alt="" loading="lazy" width="800" height="500">}
+                <span>{p.title}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {s.style === 'reviews' && (
+        <section class="section" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            <a class="link" href="/reviews" data-reveal style="--i:1">All reviews</a>
+          </div>
+          <div class="board">
+            {latest.length ? latest.map((r, i) => (
+              <figure class="tile review span-4" data-reveal style={`--i:${i}`}>
+                <p class="review-stars"><Fragment set:html={stars(r.rating)} /></p>
+                <blockquote><p>{r.body}</p></blockquote>
+                <figcaption><strong>{r.name}</strong> <span class="muted">· {labelName[r.label]}</span></figcaption>
+              </figure>
+            )) : (
+              <div class="tile empty span-7" data-reveal><h3>Reviews will appear here once approved</h3><p class="muted">Each review shows the reviewer’s name and rating. Email addresses are never shown.</p></div>
+            )}
+            <div class={`tile review-cta ${latest.length ? 'span-12' : 'span-5'}`} data-reveal style="--i:1">
+              {v.cta && <p>{v.cta}</p>}
+              <a class="btn btn--light" href="/reviews#review">{v.button || 'Write a review'}</a>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {s.style === 'marquee' && v.text && (
+        <div class="marquee" aria-hidden="true">
+          <div class="marquee-track">{Array.from({ length: 6 }, () => <span>{v.text}</span>)}</div>
         </div>
       )}
-    </div>
-  </section>
 
-  {featuredWork.length > 0 && <section class="work-band" aria-labelledby="work-title">
-    <div class="section-head">
-      <h2 id="work-title" data-reveal>Our work</h2>
-      <a class="link" href="/work" data-reveal style="--i:1">All projects</a>
-    </div>
-    <div class="wall" data-reveal style="--i:2">
-      {featuredWork.map((p) => (
-        <a href={`/work/${p.slug}`} class="wall-item">
-          {p.images[0] && <img src={p.images[0]} alt="" loading="lazy" width="800" height="500">}
-          <span>{p.title}</span>
-        </a>
-      ))}
-    </div>
-  </section>}
-
-  <section class="section" aria-labelledby="rev-title">
-    <div class="section-head">
-      <h2 id="rev-title" data-reveal>Reviews</h2>
-      <a class="link" href="/reviews" data-reveal style="--i:1">All reviews</a>
-    </div>
-    <div class="board">
-      {latest.length ? latest.map((r, i) => (
-        <figure class="tile review span-4" data-reveal style={`--i:${i}`}>
-          <p class="review-stars"><Fragment set:html={stars(r.rating)} /></p>
-          <blockquote><p>{r.body}</p></blockquote>
-          <figcaption><strong>{r.name}</strong> <span class="muted">· {labelName[r.label]}</span></figcaption>
-        </figure>
-      )) : (
-        <div class="tile empty span-7" data-reveal><h3>Reviews will appear here once approved</h3><p class="muted">Each review shows the reviewer’s name and rating. Email addresses are never shown.</p></div>
+      {s.style === 'enquiry' && (
+        <section class="section" id="enquiry" aria-labelledby={hid}>
+          <div class="board">
+            <div class="enq-intro span-4">
+              <h2 id={hid} data-reveal>{v.title}</h2>
+              {v.text && <p data-reveal style="--i:1">{v.text}</p>}
+              {v.notes?.length > 0 && <ul data-reveal style="--i:2">{v.notes.map((n: string) => <li>{n}</li>)}</ul>}
+            </div>
+            <div class="span-8" data-reveal style="--i:1"><EnquiryForm categories={categories} offerings={offerings} /></div>
+          </div>
+        </section>
       )}
-      <div class={`tile review-cta ${latest.length ? 'span-12' : 'span-5'}`} data-reveal style="--i:1">
-        <p>Worked with us or used something we built? Tell others how it went. No login needed.</p>
-        <a class="btn btn--light" href="/reviews#review">Write a review</a>
-      </div>
-    </div>
-  </section>
 
-  <div class="marquee" aria-hidden="true">
-    <div class="marquee-track">{Array.from({ length: 6 }, () => <span>Tell us about your project</span>)}</div>
-  </div>
+      {s.style === 'text' && (
+        <section class="section" aria-labelledby={v.title ? hid : undefined}>
+          <div class="section-head text-block">
+            {v.title && <h2 id={hid} data-reveal>{v.title}</h2>}
+            {v.text && <p data-reveal style="--i:1">{v.text}</p>}
+          </div>
+        </section>
+      )}
 
-  <section class="section" id="enquiry" aria-labelledby="enq-title">
-    <div class="board">
-      <div class="enq-intro span-4">
-        <h2 id="enq-title" data-reveal>Tell us about your project</h2>
-        <p data-reveal style="--i:1">Three short steps. No login. We’ll review it and contact you.</p>
-        <ul data-reveal style="--i:2">
-          <li>Calls need at least 24 hours’ notice.</li>
-          <li>In-person meetings need 36 hours’ notice, Chennai only.</li>
-          <li>Your requested time is confirmed by us personally.</li>
-        </ul>
-      </div>
-      <div class="span-8" data-reveal style="--i:1"><EnquiryForm categories={categories} offerings={offerings} /></div>
-    </div>
-  </section>
+      {s.style === 'cta' && (
+        <section class="section board" aria-labelledby={v.title ? hid : undefined}>
+          <div class="tile cta-tile span-12" data-reveal>
+            {v.title && <h2 id={hid}>{v.title}</h2>}
+            {v.text && <p>{v.text}</p>}
+            {v.button && <a class="btn" href={v.link && safeLink(v.link) ? v.link : enquiryHref}>{v.button}</a>}
+          </div>
+        </section>
+      )}
+
+      {s.style === 'image' && v.src && (
+        <figure class="section image-block" data-reveal>
+          <img src={v.src} alt={v.alt} loading="lazy">
+          {v.caption && <figcaption class="muted">{v.caption}</figcaption>}
+        </figure>
+      )}
+    </Fragment>;
+  })}
 </Site>
 
 <style>
@@ -196,16 +250,21 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
   .typing i:nth-child(3) { animation-delay: 0.4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
 
-  .steps { align-items: end; }
-  .step { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+  .steps { display: flex; align-items: flex-end; gap: var(--gap); padding: 0 var(--margin); margin: 0; list-style: none; }
+  .step { flex: 1 1 0; min-height: var(--h, 220px); display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
   .step h3 { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.1; }
   .step p { font-size: var(--step-small); }
-  .step strong { font-variant-numeric: tabular-nums; }
-  .step:nth-child(1) { grid-column: 1 / span 3; min-height: 220px; }
-  .step:nth-child(2) { grid-column: 4 / span 2; min-height: 270px; background: var(--surface-2); }
-  .step:nth-child(3) { grid-column: 6 / span 3; min-height: 330px; }
-  .step:nth-child(4) { grid-column: 9 / span 2; min-height: 390px; background: var(--field); color: var(--field-ink); }
-  .step:nth-child(5) { grid-column: 11 / span 2; min-height: 450px; background: var(--accent); color: var(--accent-ink); }
+  .step :global(strong) { font-variant-numeric: tabular-nums; }
+  .step:nth-child(2) { background: var(--surface-2); }
+  .step:nth-child(4) { background: var(--field); color: var(--field-ink); }
+  .step:last-child { background: var(--accent); color: var(--accent-ink); }
+
+  .preview-bar { position: sticky; top: 68px; z-index: 40; margin: 0 var(--margin) 8px; padding: 10px 16px; background: var(--accent); color: var(--accent-ink); font-weight: 500; max-width: none; }
+  .text-block p { white-space: pre-line; max-width: 65ch; }
+  .cta-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; background: var(--field); color: var(--field-ink); min-height: 240px; justify-content: flex-end; }
+  .cta-tile h2 { font-size: var(--step-head); max-width: 18ch; }
+  .image-block { margin: var(--section) var(--margin) 0; display: grid; gap: 10px; }
+  .image-block img { width: 100%; height: auto; max-height: 80svh; object-fit: cover; }
 
   .tile-img { margin: calc(var(--pad) * -1) calc(var(--pad) * -1) 8px; width: calc(100% + var(--pad) * 2); max-width: none; aspect-ratio: 16 / 10; object-fit: cover; }
 
@@ -240,6 +299,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
     .benefit { min-height: 150px; }
     .benefit h2 { font-size: var(--step-body); }
     .svc--a { min-height: auto; }
-    .step { grid-column: span 2 !important; min-height: 0 !important; }
+    .steps { flex-direction: column; align-items: stretch; }
+    .step { min-height: 0; }
   }
 </style>
