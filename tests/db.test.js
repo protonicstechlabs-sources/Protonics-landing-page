@@ -596,3 +596,129 @@ describe('recurring billing and overdue (slice 11)', () => {
     expect(await fails(as('anon', `select * from email_queue`))).toMatch(/permission denied/);
   });
 });
+
+describe('emails, reports and analytics (slice 12)', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const next = (n = 20) => as('service', `select id, to_email from next_emails($1)`, [n]).then((r) => r.rows);
+
+  it('while customer emails are off, only the founder’s own address is sent; the rest waits', async () => {
+    await Q(`delete from email_queue`);
+    await Q(`insert into email_queue (to_email, subject, body) values ('f@promote.test', 'a', 'x'), ('someone@example.com', 'b', 'y')`);
+    expect((await next()).map((r) => r.to_email)).toEqual(['f@promote.test']);
+    await Q(`update app_settings set value = 'true' where key = 'customer_emails_live'`);
+    expect((await next()).map((r) => r.to_email)).toEqual(['f@promote.test', 'someone@example.com']);
+    await Q(`update app_settings set value = 'false' where key = 'customer_emails_live'`);
+  });
+  it('sends at most 80 a day, oldest first; old unsent emails expire', async () => {
+    await Q(`delete from email_queue`);
+    await Q(`insert into email_queue (to_email, subject, body, sent_at, status) select 'f@promote.test', 's', 'b', now(), 'sent' from generate_series(1, 78)`);
+    await Q(`insert into email_queue (to_email, subject, body, created_at) select 'f@promote.test', 'q' || g, 'b', now() - g * interval '1 minute' from generate_series(1, 5) g`);
+    await Q(`insert into email_queue (to_email, subject, body, created_at) values ('f@promote.test', 'stale', 'b', now() - interval '15 days')`);
+    await Q(`insert into email_queue (to_email, subject, body, kind, created_at) values ('f@promote.test', 'old report', 'b', 'report', now() - interval '25 hours')`);
+    const batch = await as('service', `select subject from next_emails(20)`).then((r) => r.rows.map((x) => x.subject));
+    expect(batch).toEqual(['q5', 'q4']);
+    expect((await Q(`select status from email_queue where subject = 'stale'`)).rows[0].status).toBe('expired');
+    expect((await Q(`select status from email_queue where subject = 'old report'`)).rows[0].status).toBe('expired');
+  });
+  it('records results: sent, retried, failed after 3 tries', async () => {
+    const id = (await Q(`select id from email_queue where subject = 'q5'`)).rows[0].id;
+    const bad = (await Q(`select id from email_queue where subject = 'q4'`)).rows[0].id;
+    await as('service', `select mark_email($1, true)`, [id]);
+    for (let i = 0; i < 3; i++) await as('service', `select mark_email($1, false, 'Resend said no')`, [bad]);
+    const { rows } = await Q(`select subject, status, attempts, sent_at is not null as sent from email_queue where id in ($1, $2) order by subject`, [id, bad]);
+    expect(rows).toEqual([{ subject: 'q4', status: 'failed', attempts: 3, sent: false }, { subject: 'q5', status: 'sent', attempts: 1, sent: true }]);
+    expect(await fails(as('founder', `update email_queue set to_email = 'x@evil.test' where id = $1`, [bad]))).toMatch(/permission denied/);
+    expect((await as('employee', `update email_queue set status = 'queued' where id = $1 returning id`, [bad])).rows).toHaveLength(0);
+    expect((await as('founder', `update email_queue set status = 'queued', attempts = 0 where id = $1 returning id`, [bad])).rows).toHaveLength(1);
+    expect(await fails(as('founder', `select next_emails()`))).toMatch(/permission denied/);
+    expect(await fails(as('anon', `select mark_email(1, true)`))).toMatch(/permission denied/);
+    await Q(`delete from email_queue`);
+  });
+
+  it('employee reports are off by default and only the founders turn them on', async () => {
+    expect((await Q(`select report from staff where user_id = $1`, [ids.employee])).rows[0].report).toBe('off');
+    await db.query(`update staff set perms = perms || '{employees:view,employees:manage}' where user_id = $1`, [ids.employee]);
+    const other = '00000000-0000-0000-0000-000000000009';
+    await Q(`insert into auth.users (id, email) values ($1, 'e2@promote.test')`, [other]);
+    await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'E2')`, [other]);
+    expect(await fails(as('employee', `update staff set report = 'complete' where user_id = $1`, [other]))).toMatch(/only_founders_set_reports/);
+    await as('cofounder', `update staff set report = 'limited' where user_id = $1`, [other]);
+    const rec = (await as('service', `select name, mode from report_recipients() order by name`)).rows;
+    expect(rec).toEqual([{ name: 'C', mode: 'complete' }, { name: 'E2', mode: 'limited' }, { name: 'F', mode: 'complete' }]);
+    await db.query(`update staff set perms = array_remove(array_remove(perms, 'employees:manage'), 'employees:view') where user_id = $1`, [ids.employee]);
+  });
+  it('the daily report is built from records: founders and the server only', async () => {
+    const day = (await Q(`select (now() at time zone 'Asia/Kolkata')::date::text d`)).rows[0].d;
+    const r = (await as('founder', `select report_data($1::date) r`, [day])).rows[0].r;
+    expect(r.today).toHaveProperty('enquiries');
+    expect(r.today.changes.length).toBeGreaterThan(0);
+    expect(r.week).toHaveProperty('received');
+    expect(await fails(as('employee', `select report_data(current_date)`))).toMatch(/not_allowed/);
+    expect(await fails(as('anon', `select report_data(current_date)`))).toMatch(/permission denied/);
+    expect((await as('service', `select report_data(current_date) r`)).rows[0].r).toHaveProperty('today');
+  });
+  it('a limited report has assigned projects and permitted areas only, never money', async () => {
+    const r = (await as('service', `select report_limited(current_date, $1) r`, [ids.employee])).rows[0].r;
+    expect(Object.keys(r).sort()).toEqual(['day', 'enquiries', 'projects', 'reviews_pending', 'waitlist']);
+    expect(JSON.stringify(r)).not.toMatch(/amount|received|price|fee/);
+    expect(r.enquiries).toBeNull(); // no enquiries:view
+    expect(typeof r.reviews_pending).toBe('number'); // reviews:view by default
+  });
+
+  it('review requests go out one month after delivery, once, and never after a refund or rejection', async () => {
+    const C = '50000000-0000-0000-0000-000000000001';
+    await as('founder', `insert into customers (id, name, email) values ($1, 'Kiran', 'kiran@example.com')`, [C]);
+    await as('founder', `insert into projects (customer_id, title, status, delivered_on, offering_ids) values
+      ($1, 'Shop site', 'delivered', '2026-05-10', '{}'), ($1, 'Refunded app', 'delivered', '2026-05-10', '{}'),
+      ($1, 'Rejected bot', 'rejected', '2026-05-10', '{}'), ($1, 'Old site', 'completed', '2026-01-10', '{}')`, [C]);
+    const refunded = (await Q(`select id from projects where title = 'Refunded app'`)).rows[0].id;
+    await as('founder', `insert into payments (project_id, kind, amount, method, paid_on) values ($1, 'refund', 1000, 'upi', '2026-05-20')`, [refunded]);
+    expect((await as('service', `select queue_review_requests('2026-06-09') n`)).rows[0].n).toBe(0);
+    expect((await as('service', `select queue_review_requests('2026-06-10') n`)).rows[0].n).toBe(1);
+    expect((await as('service', `select queue_review_requests('2026-06-11') n`)).rows[0].n).toBe(0);
+    const { rows } = await Q(`select subject, body from email_queue where kind = 'review_request'`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].subject).toBe('How did we do? Shop site');
+    expect(rows[0].body).toContain('https://protonics-web.protonicstechlabs.workers.dev/reviews');
+  });
+  it('waitlist release: emailed once when available; downloads only once they open; hardware gets no download link', async () => {
+    const cam = '10000000-0000-0000-0000-000000000004';
+    const app = '10000000-0000-0000-0000-0000000000a7';
+    await Q(`insert into offerings (id, kind, slug, name, product_type, action, publish_at) values ($1, 'product', 'smart-app', 'Smart app', 'software', 'waitlist', now() - interval '1 day')`, [app]);
+    await Q(`insert into waitlist (user_id, offering_id) values ($1, $2), ($1, $3) on conflict do nothing`, [ids.customer, cam, app]);
+    expect((await as('service', `select release_waitlists() n`)).rows[0].n).toBe(0);
+    await Q(`update offerings set action = 'enquiry', downloads_at = null where id = $1`, [cam]);
+    await Q(`update offerings set action = 'download', downloads_at = now() + interval '1 day' where id = $1`, [app]);
+    expect((await as('service', `select release_waitlists() n`)).rows[0].n).toBe(1);
+    await Q(`update offerings set downloads_at = now() - interval '1 minute' where id = $1`, [app]);
+    expect((await as('service', `select release_waitlists() n`)).rows[0].n).toBe(1);
+    expect((await as('service', `select release_waitlists() n`)).rows[0].n).toBe(0);
+    const mails = (await Q(`select subject, body from email_queue where kind = 'waitlist' order by subject`)).rows;
+    expect(mails.map((m) => m.subject)).toEqual(['Camera kit is now available', 'Smart app is now available']);
+    expect(mails[0].body).not.toMatch(/download/i);
+    expect(mails[1].body).toMatch(/download/);
+    expect(mails[1].body).toContain('/products/smart-app');
+    await Q(`update offerings set action = 'waitlist', downloads_at = null where id = $1`, [cam]);
+  });
+
+  it('analytics: counts with date filters, only for staff with analytics:view', async () => {
+    await Q(`insert into events (kind, path, visitor, at) values
+      ('visit', '/', 'v1', '2026-07-01 10:00+05:30'), ('visit', '/services', 'v1', '2026-07-01 10:05+05:30'),
+      ('visit', '/', 'v2', '2026-07-02 09:00+05:30'), ('enquiry', null, null, '2026-07-02 09:30+05:30'),
+      ('visit', '/', 'v3', '2026-08-01 09:00+05:30')`);
+    await Q(`insert into events (kind, offering_id, at) values ('view', '10000000-0000-0000-0000-000000000001', '2026-07-01 11:00+05:30'),
+      ('view', '10000000-0000-0000-0000-000000000004', '2026-07-01 11:00+05:30'), ('waitlist', '10000000-0000-0000-0000-000000000004', '2026-07-01 11:01+05:30')`);
+    const a = (await as('founder', `select analytics('2026-07-01', '2026-07-31') a`)).rows[0].a;
+    expect(a.totals).toEqual({ visits: 3, visitors: 2, views: 2, enquiries: 1, waitlist: 1, downloads: 0 });
+    expect(a.days).toEqual([{ day: '2026-07-01', visits: 2, visitors: 1, enquiries: 0 }, { day: '2026-07-02', visits: 1, visitors: 1, enquiries: 1 }]);
+    expect(a.services).toEqual([{ name: 'Live', views: 1 }]);
+    expect(a.products).toEqual([{ name: 'Camera kit', views: 1, waitlist: 1, downloads: 0 }]);
+    expect(a.pages[0]).toEqual({ path: '/', visits: 2 });
+    expect(await fails(as('employee', `select analytics('2026-07-01', '2026-07-31')`))).toMatch(/not_allowed/);
+    expect(await fails(as('founder', `select analytics('2026-07-01', '2028-07-31')`))).toMatch(/bad_dates/);
+    expect(await fails(as('anon', `select analytics('2026-07-01', '2026-07-31')`))).toMatch(/permission denied/);
+  });
+  it('site address setting must be an https address', async () => {
+    expect(await fails(as('founder', `update app_settings set value = '"http://evil.example"' where key = 'site_url'`))).toMatch(/app_settings_site_url/);
+  });
+});

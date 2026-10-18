@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { env } from 'cloudflare:workers';
 import seed from '../../supabase/seed.json';
 import { DEFAULT_SECTIONS, validate, type Section } from './sections';
+import { clientIp, visitorId } from './server';
 
 export type Category = { id: string; kind: string; slug: string; name: string; summary: string | null; sort: number };
 export type Offering = {
@@ -54,6 +55,15 @@ export async function hasFiles(offeringId: string) {
   if (!configured) return false;
   const { count } = await serverDb().from('offering_files').select('id', { count: 'exact', head: true }).eq('offering_id', offeringId);
   return Boolean(count);
+}
+
+// Analytics: a page visit, with a daily-changing visitor id (REQUIREMENTS §30). Never blocks the page.
+export function trackVisit(locals: App.Locals, path: string, request: Request) {
+  if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const p = visitorId(clientIp(request), request.headers.get('user-agent') ?? '')
+    .then((visitor) => serverDb().from('events').insert({ kind: 'visit', path: path.slice(0, 200), visitor }))
+    .then(() => {}, () => {});
+  locals.cfContext?.waitUntil(p);
 }
 
 // Analytics: most-viewed services, popular products (REQUIREMENTS §30). Never blocks the page.

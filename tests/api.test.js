@@ -83,3 +83,57 @@ describe('daily billing check', () => {
     expect(calls.at(-1)).toMatchObject({ body: { p_today: '2026-01-02' }, auth: 'Bearer service' });
   });
 });
+
+describe('email queue and scheduled jobs', () => {
+  const rpcCalls = () => calls.filter((c) => c.url.includes('/rpc/')).map((c) => c.url.split('/rpc/')[1]);
+  it('sends the batch the database hands out and records each result', async () => {
+    const { sendQueue } = await import('../src/lib/cron');
+    let n = 0;
+    vi.stubGlobal('fetch', async (input, init = {}) => {
+      const url = String(input instanceof Request ? input.url : input);
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      if (url.includes('/rpc/next_emails')) return reply([{ id: 1, to_email: 'f@promote.test', subject: 'A', body: 'a' }, { id: 2, to_email: 'f@promote.test', subject: 'B', body: 'b' }]);
+      if (url.includes('/rpc/mark_email')) return reply(null);
+      if (url.includes('api.resend.com')) return reply({ id: 'x' }, ++n === 1 ? 200 : 500);
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    expect(await sendQueue(5)).toBe(1);
+    expect(calls.find((c) => c.url.includes('next_emails')).body).toEqual({ p_limit: 5 });
+    expect(calls.filter((c) => c.url.includes('mark_email')).map((c) => [c.body.p_id, c.body.p_ok])).toEqual([[1, true], [2, false]]);
+  });
+  it('the 9:30 PM job queues review requests and one report per recipient, then sends', async () => {
+    const { runCron, CRONS } = await import('../src/lib/cron');
+    const day = { enquiries: 0, urgent: 0, reviews_new: 0, reviews_approved: 0, reviews_pending: 0, waitlist: 0, downloads: 0, visits: 0, visitors: 0,
+      received: 0, refunded: 0, expenses: 0, started: 0, delivered: 0, completed: 0, overdue_new: 0, tasks_open: 0, changes: [] };
+    vi.stubGlobal('fetch', async (input, init = {}) => {
+      const url = String(input instanceof Request ? input.url : input);
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      if (url.includes('/rpc/queue_review_requests')) return reply(1);
+      if (url.includes('/rpc/report_recipients')) return reply([{ user_id: 'u1', email: 'f@promote.test', name: 'F', mode: 'complete' }, { user_id: 'u3', email: 'e@promote.test', name: 'E', mode: 'limited' }]);
+      if (url.includes('/rpc/report_data')) return reply({ day: '2026-10-18', today: day, week: { enquiries: 0, received: 0, expenses: 0, visits: 0, visitors: 0, top_service: null, reviews_approved: 0, unpaid_dues: 0, unpaid_amount: 0, new_customers: 0 } });
+      if (url.includes('/rpc/report_limited')) return reply({ day: '2026-10-18', projects: [], enquiries: null, reviews_pending: 1, waitlist: null });
+      if (url.includes('/rest/v1/email_queue')) return reply([], 201);
+      if (url.includes('/rpc/next_emails')) return reply([]);
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    await runCron(CRONS.report);
+    expect(rpcCalls()).toEqual(['queue_review_requests', 'report_recipients', 'report_data', 'report_limited', 'next_emails']);
+    const queued = calls.find((c) => c.url.includes('/rest/v1/email_queue')).body;
+    expect(queued.map((r) => [r.to_email, r.kind, r.subject.split(':')[0]])).toEqual([['f@promote.test', 'report', 'Protonics daily report'], ['e@promote.test', 'report', 'Your Protonics summary']]);
+    expect(queued[1].body).not.toMatch(/₹/);
+  });
+  it('every 30 minutes: waitlist releases, then the queue; 06:00 runs the billing check', async () => {
+    const { runCron, CRONS } = await import('../src/lib/cron');
+    vi.stubGlobal('fetch', async (input, init = {}) => {
+      const url = String(input instanceof Request ? input.url : input);
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      if (url.includes('/rpc/release_waitlists')) return reply(0);
+      if (url.includes('/rpc/next_emails')) return reply([]);
+      if (url.includes('/rpc/billing_tick')) return reply({ dues_created: 0 });
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    await runCron(CRONS.queue);
+    await runCron(CRONS.billing);
+    expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick']);
+  });
+});

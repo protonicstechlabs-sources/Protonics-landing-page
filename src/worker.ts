@@ -1,10 +1,10 @@
-// Worker entry: Astro serves every request; Cloudflare's free cron trigger (wrangler.jsonc) runs the daily billing check.
+// Worker entry: Astro serves every request; Cloudflare's free cron triggers (wrangler.jsonc) run the scheduled jobs.
 import { handle } from '@astrojs/cloudflare/handler';
-import { dailyBilling } from './lib/cron';
+import { runCron } from './lib/cron';
 
 export default {
   fetch: handle,
-  scheduled(_event: unknown, _env: unknown, ctx: { waitUntil(p: Promise<unknown>): void }) {
-    ctx.waitUntil(dailyBilling());
+  scheduled(event: { cron: string }, _env: unknown, ctx: { waitUntil(p: Promise<unknown>): void }) {
+    ctx.waitUntil(runCron(event.cron));
   },
 };

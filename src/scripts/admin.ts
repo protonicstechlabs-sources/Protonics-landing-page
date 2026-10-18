@@ -2,6 +2,7 @@
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
 import { sb as client, token } from './auth';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
+import { fullReport } from '../lib/report';
 import { TRIAL_TERMS, addMonths, inr, parsePaymentsCsv, progress, refundPlan, schedule, toPaise, trialEndsOn, type Terms } from '../lib/money';
 
 type Row = Record<string, any>;
@@ -48,6 +49,7 @@ const AREAS: [string, string, string[]][] = [
   ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
   ['editor', 'Website', ['view', 'edit']],
   ['finance', 'Money', ['view', 'add', 'edit', 'delete']],
+  ['analytics', 'Analytics', ['view']],
   ['employees', 'Employees', ['view', 'manage']],
   ['history', 'History', ['view']],
 ];
@@ -72,6 +74,10 @@ const why = (m = '') =>
   : m.includes('confirm_task_first') ? 'A service is stopped or restarted only by confirming its task under Alerts and tasks.'
   : m.includes('task_already_closed') ? 'This task is already closed.'
   : m.includes('schedule_fixed') ? 'The schedule is fixed once dues exist. Cancel this plan and create a new one to change it.'
+  : m.includes('only_founders_set_reports') ? 'Only the founders can switch employee reports on or off.'
+  : m.includes('bad_dates') ? 'Pick a date range of up to one year.'
+  : m.includes('app_settings_site_url') ? 'Enter the site address starting with https://, with nothing after the domain.'
+  : m.includes('not_allowed') ? 'You don’t have permission to do that.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
   : m.includes('foreign key') ? 'This is still linked to other records (payments, team or projects), so it can’t be deleted.'
   : m.includes('duplicate') ? 'That web address is already used. Please choose another.'
@@ -153,9 +159,10 @@ async function start() {
 // ===== Areas =====
 const panel = () => q('[data-panel]');
 const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, employees, history, account };
+const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
-  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ['account', 'Your password']];
+  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails']] : []),
+  ['account', 'Your password']];
 
 async function route() {
   const ids = tabs().map(([id]) => id);
@@ -1067,6 +1074,87 @@ function alertList(m: Money) {
       } }), 'Keep the flag until fewer than 3 due dates were missed in the last 6 months')) : null);
 }
 
+// ===== Analytics (REQUIREMENTS §30): this site's own events, with date filters =====
+const daysAgo = (n: number) => new Date(Date.now() + 19800e3 - n * 864e5).toISOString().slice(0, 10);
+let range = { from: daysAgo(29), to: daysAgo(0) };
+async function analyticsPanel() {
+  const { data: a, error } = await sb.rpc('analytics', { p_from: range.from, p_to: range.to });
+  if (error) return msg(why(error.message));
+  const go = (from: string, to: string) => { range = { from, to }; analyticsPanel(); };
+  const preset = (days: number, label: string) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': String(range.from === daysAgo(days - 1) && range.to === daysAgo(0)), onclick: () => go(daysAgo(days - 1), daysAgo(0)),
+  }, label);
+  const pick = onSubmit(h('form', { class: 'row', novalidate: true },
+    h('label', { class: 'check' }, 'From', h('input', { type: 'date', name: 'from', value: range.from, required: true, class: 'inline-input' })),
+    h('label', { class: 'check' }, 'To', h('input', { type: 'date', name: 'to', value: range.to, required: true, class: 'inline-input' })),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Show')), async (f) => {
+    if (f.to < f.from) return msg('The end date is before the start date.');
+    go(f.from, f.to);
+  });
+  const t = a.totals;
+  const stat = (label: string, value: number) => h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, label), h('strong', null, String(value)));
+  show(h('h2', null, 'Analytics'),
+    h('nav', { class: 'chips', 'aria-label': 'Date range' }, preset(7, 'Last 7 days'), preset(30, 'Last 30 days'), preset(90, 'Last 90 days')),
+    pick,
+    h('div', { class: 'stats' }, stat('Visits', t.visits), stat('Visitors', t.visitors), stat('Service and product views', t.views),
+      stat('Enquiries', t.enquiries), stat('Waitlist sign-ups', t.waitlist), stat('Downloads', t.downloads)),
+    h('h3', null, 'By day'), table(['Day', 'Visits', 'Visitors', 'Enquiries'], a.days.map((d: Row) => [d.day, String(d.visits), String(d.visitors), String(d.enquiries)])),
+    h('h3', null, 'Most-viewed services'), table(['Service', 'Views'], a.services.map((s: Row) => [s.name, String(s.views)])),
+    h('h3', null, 'Popular products'), table(['Product', 'Views', 'Waitlist sign-ups', 'Downloads'], a.products.map((p: Row) => [p.name, String(p.views), String(p.waitlist), String(p.downloads)])),
+    h('h3', null, 'Top pages'), table(['Page', 'Visits'], a.pages.map((p: Row) => [p.path, String(p.visits)])),
+    h('p', { class: 'muted' }, 'Counted by this site itself, without cookies, in India time. A visitor is counted once per day, so someone who comes back on another day counts again. Search engine bots and admin pages are left out.'));
+}
+
+// ===== Reports and emails (founders): sending switch, email address for links, queue, today's report =====
+const KIND: Row = { billing: 'Billing', report: 'Daily report', review_request: 'Review request', waitlist: 'Waitlist' };
+async function reportsPanel() {
+  if (!founderish()) return show(h('p', null, 'Only the founders can see this page.'));
+  const head = { count: 'exact' as const, head: true };
+  const startUtc = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+  const r = await Promise.all([
+    sb.from('app_settings').select('*'),
+    sb.from('email_queue').select('id', head).eq('status', 'queued'),
+    sb.from('email_queue').select('id', head).gte('sent_at', startUtc),
+    sb.from('email_queue').select('id, to_email, subject, kind, status, created_at, sent_at, last_error').order('created_at', { ascending: false }).limit(30),
+    sb.rpc('report_data', { p_day: today() }),
+  ]);
+  const bad = r.find((x) => x.error);
+  if (bad) return msg(why(bad.error!.message));
+  const settings = Object.fromEntries((r[0].data ?? []).map((x: Row) => [x.key, x.value]));
+  const live = settings.customer_emails_live === true;
+  const preview = fullReport(r[4].data);
+  const site = onSubmit(h('form', { class: 'row', novalidate: true },
+    h('label', { class: 'check' }, 'Address used in email links',
+      h('input', { name: 'site_url', type: 'url', value: settings.site_url ?? '', required: true, class: 'inline-input', style: 'max-width: 360px' })),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Save')), async (f) => {
+    const v = f.site_url.trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(v)) return msg('Enter the site address starting with https://, with nothing after the domain.');
+    if (await save(upd('app_settings', 'site_url', { value: v }, 'key'))) reportsPanel();
+  });
+  show(h('h2', null, 'Reports and emails'),
+    h('div', { class: 'item stack' },
+      h('h3', null, 'Customer emails'),
+      h('p', null, live ? 'On: queued emails go to customers.' : 'Off: queued emails go only to the founder’s own address. Everything else waits, and is dropped after 14 days (daily reports after one day).'),
+      h('p', { class: 'muted' }, 'Turn this on only after the email domain is verified in Resend; until then Resend can deliver only to your own address.'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: live, onchange: async (e: Event) => {
+        const on = (e.target as HTMLInputElement).checked;
+        if (on && !confirm('Send queued emails to customers from now on? Only do this once the domain is verified in Resend.')) return reportsPanel();
+        if (await save(upd('app_settings', 'customer_emails_live', { value: on }, 'key'))) reportsPanel();
+      } }), 'Send emails to customers'),
+      site),
+    h('div', { class: 'stats' },
+      h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
+      h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
+    h('p', { class: 'muted' }, 'Emails go out every 30 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
+    h('h3', null, 'Recent emails'),
+    table(['Queued', 'Type', 'To', 'Subject', 'Status'], (r[3].data ?? []).map((m: Row) => [when(m.created_at), KIND[m.kind] ?? m.kind, m.to_email, m.subject,
+      m.status === 'failed' ? h('div', { class: 'row' }, h('span', { class: 'urgent' }, 'Failed'),
+        btn('Retry', async () => { if (await save(upd('email_queue', m.id, { status: 'queued', attempts: 0, last_error: null }))) reportsPanel(); }))
+      : m.status === 'sent' ? `Sent ${when(m.sent_at)}` : cap(m.status)])),
+    h('h3', null, 'Today’s report so far'),
+    h('div', { class: 'item' }, h('strong', null, preview.subject), h('p', { class: 'report-text' }, preview.text)));
+}
+
 // ===== Employees =====
 function grid(perms: string[]) {
   return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
@@ -1097,12 +1185,16 @@ function person(p?: Row) {
       !p && input({ name: 'email', label: 'Email', type: 'email', required: true }, '', {}),
       !p && input({ name: 'password', label: 'Temporary password', type: 'password', required: true, help: 'At least 8 characters. Share it privately; they can change it after signing in.' }, '', {}),
       p && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'active', checked: p.active }), 'Active (can sign in)'),
+      p && h('div', { class: 'field field--full' }, h('label', { for: 'f-report' }, 'Daily report email'),
+        opts([['off', 'Off'], ['limited', 'Limited: their assigned projects and permitted areas, no money'], ['complete', 'Complete: the founders’ report, including all company money']],
+          p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
+        h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
         h('span', { class: 'help' }, 'Employees never publish, whatever is ticked here.'), grid(p?.perms ?? ['reviews:view', 'reviews:approve']))),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', route)),
   ), async (f, form) => {
     const perms = new FormData(form).getAll('perm');
-    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms }, 'user_id'))) && route();
+    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && route();
     if (f.password.length < 8) return msg('The temporary password needs at least 8 characters.');
     // Creating a login needs the service key, so this one step runs on the server (src/pages/api/admin/staff.ts).
     const res = await fetch('/api/admin/staff', {
@@ -1119,7 +1211,7 @@ function person(p?: Row) {
 // ===== History (REQUIREMENTS §28) =====
 const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
   customers: 'customer', projects: 'project', offering_policies: 'service payment terms', subscriptions: 'subscription', dues: 'due',
-  billing_tasks: 'billing task', app_settings: 'setting', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
+  billing_tasks: 'billing task', app_settings: 'setting', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
 const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {

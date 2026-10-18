@@ -191,7 +191,7 @@ function filters(params, args) {
   const where = [];
   for (const [k, v] of params) {
     if (RESERVED.has(k)) continue;
-    const m = v.match(/^(eq|neq|in|is)\.(.*)$/s);
+    const m = v.match(/^(eq|neq|in|is|gte|gt|lte|lt)\.(.*)$/s);
     if (!m) throw fail(400, `Filter not supported in local preview: ${k}=${v}`);
     const [, op, val] = m;
     if (op === 'is') { if (!['null', 'true', 'false'].includes(val)) throw fail(400, 'Bad is filter'); where.push(`t.${id(k)} is ${val}`); continue; }
@@ -201,7 +201,9 @@ function filters(params, args) {
       continue;
     }
     args.push(val);
-    where.push(`t.${id(k)}::text ${op === 'eq' ? '=' : '<>'} $${args.length}`);
+    const cmp = { gte: '>=', gt: '>', lte: '<=', lt: '<' }[op];
+    // Comparisons let Postgres read the value as the column's own type (dates, numbers, timestamps).
+    where.push(cmp ? `t.${id(k)} ${cmp} $${args.length}` : `t.${id(k)}::text ${op === 'eq' ? '=' : '<>'} $${args.length}`);
   }
   return where.length ? `where ${where.join(' and ')}` : '';
 }

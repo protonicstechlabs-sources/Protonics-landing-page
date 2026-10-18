@@ -25,6 +25,9 @@ async function hmac(secret: string, text: string) {
 
 // Rate limits key on a keyed hash, so raw IP addresses are never stored.
 export const ipHash = (ip: string) => hmac(env.IP_HASH_SALT || 'dev-salt', ip);
+// Analytics: the same visitor gets a new id every day (India date), so no one can be followed across days.
+export const visitorId = async (ip: string, ua: string) =>
+  (await hmac(env.IP_HASH_SALT || 'dev-salt', `visit|${ip}|${ua}|${new Date(Date.now() + 19800e3).toISOString().slice(0, 10)}`)).slice(0, 32);
 
 // Draft preview (slice 9): a 10-minute cookie "<expiry>.<signature>" that only this server can sign.
 export const PREVIEW_SECONDS = 600;
