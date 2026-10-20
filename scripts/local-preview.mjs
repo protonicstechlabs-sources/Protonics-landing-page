@@ -318,10 +318,12 @@ function session(u, amr, sessionId = randomUUID()) {
   return { access_token, token_type: 'bearer', expires_in: 3600, expires_at: iat + 3600, refresh_token, user: publicUser(u) };
 }
 
-function issueCode(email, type) {
+function issueCode(email, type, redirectTo) {
   const code = String(randomInt(0, 1e6)).padStart(6, '0');
   codes.set(email, { code, type, until: Date.now() + 10 * 60e3 });
-  banner(type === 'signup' ? 'SIGN-UP CODE (would be emailed)' : 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`]);
+  // Like Supabase's default email: a link (which signs in and returns to redirect_to) as well as the code.
+  const link = `http://localhost:${PORT}/auth/v1/verify?token=${code}&type=${type === 'signup' ? 'signup' : 'magiclink'}&redirect_to=${encodeURIComponent(redirectTo || SITE)}`;
+  banner(type === 'signup' ? 'SIGN-UP CODE (would be emailed)' : 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`, `Link: ${link}`]);
 }
 
 async function auth(req, claims, path, params, body) {
@@ -351,9 +353,18 @@ async function auth(req, claims, path, params, body) {
     refreshTokens.delete(body.refresh_token);
     return { status: 200, body: session(u, r.amr, r.sessionId) };
   }
+  if (route === 'GET verify') { // the emailed link: sign in, then back to redirect_to with the session (or the error) after #
+    const back = params.get('redirect_to') || SITE;
+    const hit = [...codes].find(([, c]) => c.code === params.get('token'));
+    if (!hit || Date.now() > hit[1].until) return { status: 303, headers: { location: `${back}#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired` } };
+    codes.delete(hit[0]);
+    const u = (await db.query(`update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where email = $1 returning *`, [hit[0]])).rows[0];
+    const s = session(u, [{ method: 'otp', timestamp: now() }]);
+    return { status: 303, headers: { location: `${back}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=3600&refresh_token=${s.refresh_token}&token_type=bearer&type=magiclink` } };
+  }
   if (route === 'POST otp') {
     if (!(await userBy('email', email))) throw authFail(422, 'otp_disabled', 'Signups not allowed for otp');
-    issueCode(email, 'email');
+    issueCode(email, 'email', params.get('redirect_to'));
     return { status: 200, body: {} };
   }
   if (route === 'POST verify') {
@@ -443,7 +454,7 @@ createServer(async (req, res) => {
 
     const key = verify(req.headers.apikey);
     const bearer = verify((req.headers.authorization ?? '').replace(/^Bearer /, ''));
-    if (!key && url.pathname !== '/auth/v1/authorize') return send(res, { status: 401, body: { message: 'Invalid API key' } });
+    if (!key && url.pathname !== '/auth/v1/authorize' && url.pathname !== '/auth/v1/verify') return send(res, { status: 401, body: { message: 'Invalid API key' } });
     const claims = bearer ?? key ?? { role: 'anon' };
 
     const m = url.pathname.match(/^\/(rest|auth)\/v1\/(.*)$/);

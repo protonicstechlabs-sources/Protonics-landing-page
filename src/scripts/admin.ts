@@ -1,6 +1,6 @@
 // Admin portal client. The database (row-level security + has_perm) is the lock; `can` below only hides
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
-import { sb as client, token } from './auth';
+import { arrived, sb as client, token } from './auth';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 import { fullReport } from '../lib/report';
 import { TRIAL_TERMS, addMonths, inr, parsePaymentsCsv, progress, refundPlan, schedule, toPaise, trialEndsOn, type Terms } from '../lib/money';
@@ -111,9 +111,13 @@ function onSubmit(form: HTMLElement, fn: (f: Record<string, string>, form: HTMLF
 }
 const status = () => h('p', { class: 'muted', role: 'status' });
 
-// ===== Sign-in: password, then an emailed code (both checked by the database) =====
+// ===== Sign-in: password, then an emailed link or code (both checked by the database) =====
 const view = (name: string) => document.querySelectorAll<HTMLElement>('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== name));
 let email = '';
+// Supabase's default email has a sign-in link, not a code. The link comes back here (/admin) with the session in
+// the address; that session counts as the emailed-code step and finishes the login (finish_admin_login).
+let fromLink = /access_token=/.test(arrived);
+let linkFailed = /error_code=|error=/.test(arrived);
 
 function boot() {
   onSubmit(q('[data-form="password"]'), async (f) => {
@@ -123,7 +127,7 @@ function boot() {
     const { data: ok } = await sb.rpc('begin_admin_login');
     await sb.auth.signOut({ scope: 'local' });
     if (!ok) return msg('This account doesn’t have admin access.');
-    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}/admin` } });
     if (sent) return msg('We couldn’t send the code. Please wait a minute and try again.');
     q('[data-email]').textContent = email;
     view('code');
@@ -146,7 +150,21 @@ function boot() {
 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
-  const { data: ok } = session ? await sb.rpc('is_staff') : { data: false };
+  let { data: ok } = session ? await sb.rpc('is_staff') : { data: false };
+  if (session && !ok && fromLink) {
+    fromLink = false;
+    if ((await sb.rpc('finish_admin_login')).data) ok = (await sb.rpc('is_staff')).data;
+    if (!ok) {
+      await sb.auth.signOut({ scope: 'local' });
+      view('password');
+      return msg('That sign-in link took longer than 10 minutes, or a newer one was sent. Please sign in again.');
+    }
+  }
+  if (!ok && linkFailed) {
+    linkFailed = false;
+    view('password');
+    return msg('That sign-in link has expired or was already used. Please sign in again to get a new one.');
+  }
   if (!ok) return view('password');
   me = (await sb.from('staff').select('*').eq('user_id', session!.user.id).single()).data;
   q('[data-who]').textContent = `${me.name} · ${ROLE[me.role]}`;
