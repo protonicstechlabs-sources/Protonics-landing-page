@@ -318,6 +318,7 @@ function session(u, amr, sessionId = randomUUID()) {
   return { access_token, token_type: 'bearer', expires_in: 3600, expires_at: iat + 3600, refresh_token, user: publicUser(u) };
 }
 
+const linkTokens = new Map(); // admin/generate_link → verify (token_hash), as Supabase does
 function issueCode(email, type) {
   const code = String(randomInt(0, 1e6)).padStart(6, '0');
   codes.set(email, { code, type, until: Date.now() + 10 * 60e3 });
@@ -356,6 +357,13 @@ async function auth(req, claims, path, params, body) {
     issueCode(email, 'email');
     return { status: 200, body: {} };
   }
+  if (route === 'POST verify' && body.token_hash) { // the site's server, after checking its own emailed code
+    const link = linkTokens.get(body.token_hash);
+    linkTokens.delete(body.token_hash);
+    if (!link || Date.now() > link.until) throw authFail(403, 'otp_expired', 'Token has expired or is invalid');
+    const u = await userBy('email', link.email);
+    return { status: 200, body: session(u, [{ method: 'otp', timestamp: now() }]) };
+  }
   if (route === 'POST verify') {
     const c = codes.get(email);
     const type = body.type === 'signup' ? 'signup' : 'email';
@@ -384,6 +392,14 @@ async function auth(req, claims, path, params, body) {
   if (route === 'POST logout') {
     for (const [t, r] of refreshTokens) if (r.sessionId === claims.session_id) refreshTokens.delete(t);
     return { status: 204 };
+  }
+  if (route === 'POST admin/generate_link') {
+    if (claims.role !== 'service_role') throw authFail(403, 'not_admin', 'User not allowed');
+    const u = await userBy('email', email);
+    if (!u) throw authFail(404, 'user_not_found', 'User not found');
+    const hashed = randomBytes(24).toString('hex');
+    linkTokens.set(hashed, { email, until: Date.now() + 10 * 60e3 });
+    return { status: 200, body: { ...publicUser(u), hashed_token: hashed, verification_type: 'magiclink' } };
   }
   if (path === 'admin/users' && req.method === 'POST') {
     if (claims.role !== 'service_role') throw authFail(403, 'not_admin', 'User not allowed');

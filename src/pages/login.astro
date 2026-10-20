@@ -28,6 +28,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
             <form data-form="login" novalidate>
               <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
               <div class="field"><label for="l-pass">Password</label><input id="l-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>
+              <input type="hidden" name="form" value="customer">
+              {site.turnstileSiteKey && <div class="cf-turnstile" data-sitekey={site.turnstileSiteKey} data-theme="auto"></div>}
               <div class="row"><button class="btn" type="submit">Log in</button><button class="btn btn--quiet" type="button" data-go="signup">New here? Sign up</button></div>
             </form>
           </div>
@@ -54,6 +56,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     </div>
   </div>
 </Site>
+
+{site.turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
 
 <script>
   import { sb } from '../scripts/auth';
@@ -100,8 +104,17 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       if (error) fail('Google sign-in is not available right now. Please use email.');
     });
 
-    // Every email login is password, then a code we email (DECISIONS D7). The database only accepts the pair.
-    const sendLoginCode = () => sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    // Every email login is password, then a code we email (DECISIONS D7). The site's server checks the limits on
+    // both steps (D61–D63) and the database only accepts the pair.
+    type Reply = { session?: { access_token: string; refresh_token: string }; error?: string; unconfirmed?: boolean };
+    let pwToken = '';
+    const post = async (url: string, init: RequestInit): Promise<Reply> => {
+      try { return await (await fetch(url, { method: 'POST', ...init })).json(); } catch { return { error: 'Can’t reach the server. Check your connection and try again.' }; }
+    };
+    const code = (action: 'send' | 'verify', value?: string) => post('/api/auth/code', {
+      headers: { authorization: `Bearer ${pwToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, code: value, form: 'customer' }),
+    });
+    const sendLoginCode = async () => ({ error: (await code('send')).error });
 
     root.querySelectorAll<HTMLFormElement>('[data-form]').forEach((form) => form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -111,15 +124,18 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       busy(form, async () => {
         if (form.dataset.form === 'login') {
           email = f.email.trim();
-          const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
-          if (error?.message.toLowerCase().includes('not confirmed')) {
+          const r = await post('/api/auth/password', { body: new FormData(form) });
+          (window as unknown as { turnstile?: { reset: () => void } }).turnstile?.reset(); // each "I am human" token works once
+          if (r.unconfirmed) {
             await sb.auth.resend({ type: 'signup', email });
             return askCode('signup');
           }
-          if (error) return fail('That email and password don’t match. Please try again.');
+          if (!r.session) return fail(r.error ?? 'That email and password don’t match. Please try again.');
+          await sb.auth.setSession(r.session);
+          pwToken = r.session.access_token;
           const started = (await sb.rpc('begin_login')).data;
-          const { error: sent } = started ? await sendLoginCode() : { error: true };
-          if (sent) { await sb.auth.signOut({ scope: 'local' }); return fail('We couldn’t send your code. Please try again in a minute.'); }
+          const { error: sent } = started ? await sendLoginCode() : { error: 'We couldn’t send your code. Please try again in a minute.' };
+          if (sent) { await sb.auth.signOut({ scope: 'local' }); return fail(sent); }
           return askCode('login');
         }
         if (form.dataset.form === 'signup') {
@@ -129,8 +145,14 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           return askCode('signup');
         }
         if (form.dataset.form === 'otp') {
-          const { error } = await sb.auth.verifyOtp({ email, token: f.code.trim(), type: mode === 'signup' ? 'signup' : 'email' });
-          if (error) return fail('That code didn’t work. Check the latest email, or send a new code.');
+          if (mode === 'signup') {
+            const { error } = await sb.auth.verifyOtp({ email, token: f.code.trim(), type: 'signup' });
+            if (error) return fail('That code didn’t work. Check the latest email, or send a new code.');
+          } else {
+            const r = await code('verify', f.code.trim());
+            if (!r.session) return fail(r.error ?? 'That code didn’t work. Check the latest email, or send a new code.');
+            await sb.auth.setSession(r.session);
+          }
           if ((await sb.rpc('finish_login')).data) return done();
           await sb.auth.signOut({ scope: 'local' });
           view('start');
@@ -140,7 +162,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     }));
     root.querySelector('[data-resend]')!.addEventListener('click', async () => {
       const { error } = mode === 'signup' ? await sb.auth.resend({ type: 'signup', email }) : await sendLoginCode();
-      fail(error ? 'Please wait a minute before asking for another code.' : 'A new code is on its way.');
+      fail(error ? (typeof error === 'string' ? error : 'Please wait a minute before asking for another code.') : 'A new code is on its way.');
     });
   }
 </script>
