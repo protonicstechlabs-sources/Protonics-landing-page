@@ -47,6 +47,8 @@ async function as(who, sql, params, claims = {}) {
   });
 }
 const fails = (p) => p.then(() => { throw new Error('expected failure'); }, (e) => e.message);
+// The site's server verified one of our emailed codes for this person (what /api/auth/code does before a login can finish).
+const ourCodeUsed = (who) => db.query(`insert into login_codes (user_id, code_hash, ip_hash, expires_at, used_at) values ($1, 'h', 'ip', now() + interval '10 minutes', now())`, [ids[who] ?? who]);
 
 beforeAll(async () => {
   db = new PGlite();
@@ -195,6 +197,8 @@ describe('customer sign-in (code on every login)', () => {
 
   it('password then code verifies the code session for customer actions', async () => {
     expect(await ok('customer', 'begin_login()', { session_id: S(1), amr: amr('password') })).toBe(true);
+    expect(await ok('customer', 'finish_login()', { session_id: S(2), amr: amr('otp') })).toBe(false); // Supabase's own code is not enough
+    await ourCodeUsed('customer');
     expect(await ok('customer', 'finish_login()', { session_id: S(2), amr: amr('otp') })).toBe(true);
     expect(await ok('customer', 'customer_ok()', { session_id: S(2) })).toBe(true);
     expect(await ok('customer', 'customer_ok()', { session_id: S(1) })).toBe(false);
@@ -233,6 +237,7 @@ describe('admin sign-in (password, then emailed code)', () => {
   });
   it('password, then code within 10 minutes, unlocks only the code session, once', async () => {
     expect(await ok('founder', 'begin_admin_login()', pw(S2))).toBe(true);
+    await ourCodeUsed('founder');
     expect(await ok('founder', 'finish_admin_login()', code(S3))).toBe(true);
     expect(await ok('founder', `has_perm('enquiries', 'view')`, { session_id: S3 })).toBe(true);
     expect(await ok('founder', `has_perm('enquiries', 'view')`, { session_id: S2 })).toBe(false);
@@ -720,5 +725,165 @@ describe('emails, reports and analytics (slice 12)', () => {
   });
   it('site address setting must be an https address', async () => {
     expect(await fails(as('founder', `update app_settings set value = '"http://evil.example"' where key = 'site_url'`))).toMatch(/app_settings_site_url/);
+  });
+});
+
+describe('login protection (D60–D66)', () => {
+  const svc = (sql, params) => as('service', sql, params).then((r) => r.rows);
+  const one = async (sql, params) => (await svc(sql, params))[0];
+  const fail = (email, key, ip = 'ip-a', reason = 'bad_password', form = 'customer') =>
+    one(`select login_failed($1, $2, $3, 'test-agent', $4, $5) as r`, [email, key, ip, form, reason]).then((x) => x.r);
+  const gate = (key, ip = 'ip-a') => one(`select login_gate($1, $2) as g`, [key, ip]).then((x) => x.g);
+  // Moves a lock into the past (as if that many minutes went by).
+  const age = (key, mins) => db.query(`update login_locks set locked_until = locked_until - $2 * interval '1 minute', last_lock_end = last_lock_end - $2 * interval '1 minute', window_start = window_start - $2 * interval '1 minute' where key_hash = $1`, [key, mins]);
+
+  it('the 5th failed try in 15 minutes locks the email for 15 minutes; the 6th is refused at the gate', async () => {
+    for (let i = 1; i <= 4; i++) expect((await fail('cust@example.com', 'k-real')).locked_minutes).toBe(0);
+    expect(await gate('k-real')).toEqual({ ip: 0, lock: 0 });
+    expect((await fail('cust@example.com', 'k-real')).locked_minutes).toBe(15);
+    expect((await gate('k-real')).lock).toBe(15);
+  });
+  it('an unknown email behaves exactly like a real one, and its address is never stored', async () => {
+    for (let i = 1; i <= 4; i++) expect((await fail('nobody@example.com', 'k-unknown', 'ip-u')).locked_minutes).toBe(0);
+    expect((await fail('nobody@example.com', 'k-unknown', 'ip-u')).locked_minutes).toBe(15);
+    expect(await gate('k-unknown', 'ip-u')).toEqual({ ip: 0, lock: 15 });
+    const row = await one(`select email, email_hash, kind from login_failures where email_hash = 'k-unknown' limit 1`);
+    expect(row).toEqual({ email: null, email_hash: 'k-unknown', kind: 'customer' });
+  });
+  it('failures spread over more than 15 minutes do not lock', async () => {
+    for (let i = 0; i < 4; i++) await fail('slow@example.com', 'k-slow', 'ip-s');
+    await db.query(`update login_locks set window_start = now() - interval '16 minutes' where key_hash = 'k-slow'`);
+    expect((await fail('slow@example.com', 'k-slow', 'ip-s')).locked_minutes).toBe(0);
+  });
+  it('locks double each time (30, 60 … minutes) up to 24 hours, and expire on their own', async () => {
+    const lockAgain = async () => { for (let i = 0; i < 5; i++) await fail('dbl@example.com', 'k-dbl', 'ip-d'); return (await gate('k-dbl', 'ip-d')).lock; };
+    const seen = [];
+    for (let n = 0; n < 9; n++) {
+      seen.push(await lockAgain());
+      await age('k-dbl', 1441); // this lock has ended …
+      await db.query(`update login_locks set last_lock_end = now() - interval '1 minute' where key_hash = 'k-dbl'`); // … just now
+    }
+    expect(seen).toEqual([15, 30, 60, 120, 240, 480, 960, 1440, 1440]);
+    expect((await gate('k-dbl', 'ip-d')).lock).toBe(0); // never permanent
+  });
+  it('the doubling starts again 24 hours after the last lock ended', async () => {
+    await db.query(`update login_locks set last_lock_end = now() - interval '25 hours' where key_hash = 'k-dbl'`);
+    for (let i = 0; i < 5; i++) await fail('dbl@example.com', 'k-dbl', 'ip-d');
+    expect((await gate('k-dbl', 'ip-d')).lock).toBe(15);
+  });
+  it('a successful login clears the count and the lock level', async () => {
+    await svc(`select login_succeeded('k-dbl')`);
+    expect(await one(`select count(*)::int as n from login_locks where key_hash = 'k-dbl'`)).toEqual({ n: 0 });
+  });
+  it('failures are logged with the login type of the real account', async () => {
+    await fail('f@promote.test', 'k-founder', 'ip-f', 'bad_password', 'admin');
+    await fail('e@promote.test', 'k-emp', 'ip-f', 'bad_password', 'admin');
+    expect(await svc(`select email, kind, reason, user_agent from login_failures where ip_hash = 'ip-f' order by id`)).toEqual([
+      { email: 'f@promote.test', kind: 'admin', reason: 'bad_password', user_agent: 'test-agent' },
+      { email: 'e@promote.test', kind: 'employee', reason: 'bad_password', user_agent: 'test-agent' },
+    ]);
+  });
+  it('50 failures from one IP in an hour block it for 24 hours, reported exactly once', async () => {
+    const results = await Promise.all(Array.from({ length: 55 }, (_, i) => fail(`x${i}@example.com`, `k-ip-${i}`, 'ip-attack')));
+    expect(results.filter((r) => r.ip_blocked_now)).toHaveLength(1);
+    expect(results.findIndex((r) => r.ip_blocked_now)).toBe(49);
+    expect((await gate('k-anything', 'ip-attack')).ip).toBe(1440);
+    expect((await gate('k-anything', 'ip-other')).ip).toBe(0);
+  });
+  it('parallel wrong tries cannot slip past the account limit', async () => {
+    const r = await Promise.all(Array.from({ length: 12 }, () => fail('par@example.com', 'k-par', 'ip-par')));
+    expect(r.filter((x) => x.locked_minutes > 0).map((x) => x.locked_minutes)).toEqual([15, 30]); // the 5th and the 10th
+  });
+
+  describe('emailed login codes', () => {
+    const NEWC = '00000000-0000-0000-0000-0000000000c1';
+    beforeAll(() => db.query(`insert into auth.users (id, email) values ('${NEWC}', 'code@example.com')`));
+    const open = () => db.query(`insert into logins (user_id) values ($1)`, [NEWC]);
+    const newCode = (hash = 'h1', ip = 'ip-c') => one(`select login_code_new($1, $2, $3) as r`, [NEWC, hash, ip]).then((x) => x.r);
+    const take = () => svc(`select * from login_code_take($1)`, [NEWC]);
+    const use = (id) => one(`select login_code_use($1) as ok`, [id]).then((x) => x.ok);
+    const clear = () => db.query(`delete from login_codes where user_id = $1`, [NEWC]);
+
+    it('needs the password step first', async () => {
+      expect(await newCode()).toEqual({ ok: false, reason: 'no_login' });
+    });
+    it('a code dies after 5 wrong tries; a new one must be requested', async () => {
+      await open();
+      expect(await newCode('h-a')).toEqual({ ok: true });
+      for (let i = 0; i < 5; i++) expect(await take()).toEqual([{ id: expect.any(Number), code_hash: 'h-a' }]);
+      expect(await take()).toEqual([]);
+    });
+    it('a new code replaces the old one, is single use, and expires after 10 minutes', async () => {
+      await clear();
+      await newCode('h-old');
+      expect(await newCode('h-new')).toEqual({ ok: true });
+      const [{ id, code_hash }] = await take();
+      expect(code_hash).toBe('h-new');
+      expect(await use(id)).toBe(true);
+      expect(await use(id)).toBe(false);
+      expect(await take()).toEqual([]);
+      await clear();
+      await newCode('h-c');
+      expect((await one(`select round(extract(epoch from expires_at - created_at))::int as s from login_codes where user_id = $1`, [NEWC])).s).toBe(600);
+      await db.query(`update login_codes set expires_at = now() - interval '1 second' where user_id = $1`, [NEWC]);
+      expect(await take()).toEqual([]);
+    });
+    it('at most 3 code requests per email in 15 minutes', async () => {
+      await clear();
+      for (let i = 0; i < 3; i++) expect((await newCode(`h${i}`)).ok).toBe(true);
+      expect(await newCode('h4')).toEqual({ ok: false, reason: 'code_limit', minutes: 15 });
+    });
+    it('at most 10 code requests per IP in an hour', async () => {
+      await clear();
+      await db.query(`insert into login_codes (user_id, code_hash, ip_hash, expires_at, created_at) select $1, 'x', 'ip-many', now(), now() - interval '20 minutes' from generate_series(1, 10)`, [ids.customer]);
+      expect(await newCode('h5', 'ip-many')).toEqual({ ok: false, reason: 'code_limit', minutes: 40 });
+    });
+    it('parallel tries on one code cannot exceed 5', async () => {
+      await clear();
+      expect((await newCode('h-par', 'ip-par2')).ok).toBe(true);
+      const tries = await Promise.all(Array.from({ length: 9 }, () => take()));
+      expect(tries.filter((t) => t.length)).toHaveLength(5);
+    });
+    it('nobody but the server can touch codes, locks or the log', async () => {
+      for (const t of ['login_codes', 'login_locks', 'login_failures', 'login_ip_blocks']) {
+        expect(await fails(as('founder', `select * from ${t}`))).toMatch(/permission denied/);
+      }
+      expect(await fails(as('customer', `select login_code_new($1, 'h', 'ip')`, [NEWC]))).toMatch(/permission denied/);
+      expect(await fails(as('anon', `select login_gate('k', 'ip')`))).toMatch(/permission denied/);
+    });
+  });
+
+  describe("the founder's Security page", () => {
+    it('only the founder can open it', async () => {
+      const o = (await as('founder', 'select security_overview() as o')).rows[0].o;
+      expect(o.failures.length).toBeGreaterThan(0);
+      expect(o.locks.map((l) => l.email)).toContain('cust@example.com');
+      expect(o.blocks.map((b) => b.ip)).toContain('ip-attack');
+      for (const who of ['cofounder', 'employee', 'customer']) expect(await fails(as(who, 'select security_overview()'))).toMatch(/not_allowed/);
+    });
+    it('unlock and unblock work and are written to History', async () => {
+      expect((await as('founder', `select security_unlock('k-real') as ok`)).rows[0].ok).toBe(true);
+      expect((await as('founder', `select security_unblock('ip-attack') as ok`)).rows[0].ok).toBe(true);
+      expect(await gate('k-real', 'ip-attack')).toEqual({ ip: 0, lock: 0 });
+      expect(await svc(`select actor, action, entity, detail from audit_log where entity in ('login_locks', 'login_ip_blocks') order by id`)).toEqual([
+        { actor: ids.founder, action: 'unlock', entity: 'login_locks', detail: { email: 'cust@example.com' } },
+        { actor: ids.founder, action: 'unblock', entity: 'login_ip_blocks', detail: null },
+      ]);
+      expect(await fails(as('cofounder', `select security_unlock('k-par')`))).toMatch(/not_allowed/);
+    });
+    it('the SQL Editor helper unlocks an email, and the site cannot call it', async () => {
+      for (let i = 0; i < 5; i++) await fail('f@promote.test', 'k-founder2', 'ip-z', 'bad_password', 'admin');
+      expect((await gate('k-founder2', 'ip-z')).lock).toBe(15);
+      await db.query(`select security_unlock_email('F@promote.test')`);
+      expect((await gate('k-founder2', 'ip-z')).lock).toBe(0);
+      expect(await fails(as('founder', `select security_unlock_email('f@promote.test')`))).toMatch(/permission denied/);
+    });
+  });
+
+  it('the daily tidy-up deletes log rows older than 90 days', async () => {
+    await db.query(`update login_failures set at = now() - interval '91 days' where ip_hash = 'ip-f'`);
+    const before = (await one(`select count(*)::int as n from login_failures`)).n;
+    expect((await one(`select prune_login_log() as n`)).n).toBe(2);
+    expect((await one(`select count(*)::int as n from login_failures`)).n).toBe(before - 2);
   });
 });

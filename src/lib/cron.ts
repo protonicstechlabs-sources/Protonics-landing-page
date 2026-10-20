@@ -60,6 +60,14 @@ export async function dailyReports(day = istToday()) {
   return rows.length;
 }
 
+// Daily, with the billing check: failed-login records older than 90 days are deleted (DECISIONS D62).
+export async function pruneLogins() {
+  if (!configured) return 0;
+  const n = await rpc<number>('prune_login_log');
+  console.log('login log rows deleted', n);
+  return n;
+}
+
 // Every 30 minutes: waitlist release emails for products that just became available (§10), then send.
 export async function queueJobs() {
   if (!configured) return 0;
@@ -69,7 +77,7 @@ export async function queueJobs() {
 }
 
 export function runCron(cron: string) {
-  if (cron === CRONS.billing) return dailyBilling();
+  if (cron === CRONS.billing) return Promise.allSettled([dailyBilling(), pruneLogins()]);
   if (cron === CRONS.report) return dailyReports().then(() => sendQueue(10));
   return queueJobs();
 }
