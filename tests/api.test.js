@@ -122,7 +122,7 @@ describe('email queue and scheduled jobs', () => {
     expect(queued.map((r) => [r.to_email, r.kind, r.subject.split(':')[0]])).toEqual([['f@promote.test', 'report', 'Protonics daily report'], ['e@promote.test', 'report', 'Your Protonics summary']]);
     expect(queued[1].body).not.toMatch(/₹/);
   });
-  it('every 30 minutes: waitlist releases, then the queue; 06:00 runs the billing check and the login-log tidy-up', async () => {
+  it('every 30 minutes: waitlist releases, then the queue; 06:00 runs the billing check', async () => {
     const { runCron, CRONS } = await import('../src/lib/cron');
     vi.stubGlobal('fetch', async (input, init = {}) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -130,11 +130,10 @@ describe('email queue and scheduled jobs', () => {
       if (url.includes('/rpc/release_waitlists')) return reply(0);
       if (url.includes('/rpc/next_emails')) return reply([]);
       if (url.includes('/rpc/billing_tick')) return reply({ dues_created: 0 });
-      if (url.includes('/rpc/prune_login_log')) return reply(3);
       throw new Error(`unexpected fetch ${url}`);
     });
     await runCron(CRONS.queue);
     await runCron(CRONS.billing);
-    expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick', 'prune_login_log']);
+    expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick']);
   });
 });

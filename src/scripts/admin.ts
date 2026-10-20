@@ -110,48 +110,35 @@ function onSubmit(form: HTMLElement, fn: (f: Record<string, string>, form: HTMLF
   return form;
 }
 const status = () => h('p', { class: 'muted', role: 'status' });
-type AuthReply = { session?: { access_token: string; refresh_token: string }; error?: string; ok?: boolean };
-const post = async (url: string, init: RequestInit): Promise<AuthReply> => {
-  try { return await (await fetch(url, { method: 'POST', ...init })).json(); } catch { return { error: 'Can’t reach the server. Check your connection and try again.' }; }
-};
-const code = (action: 'send' | 'verify', value?: string) => post('/api/auth/code', {
-  headers: { authorization: `Bearer ${pwToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, code: value, form: 'admin' }),
-});
 
-// ===== Sign-in: password, then an emailed code (both checked by the site's server and the database, D61–D63) =====
+// ===== Sign-in: password, then an emailed code (both checked by the database) =====
 const view = (name: string) => document.querySelectorAll<HTMLElement>('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== name));
 let email = '';
-let pwToken = ''; // the password-step session, used only to ask for and check the emailed code
 
 function boot() {
-  onSubmit(q('[data-form="password"]'), async (f, form) => {
+  onSubmit(q('[data-form="password"]'), async (f) => {
     email = f.email.trim();
-    const r = await post('/api/auth/password', { body: new FormData(form) });
-    (window as unknown as { turnstile?: { reset: () => void } }).turnstile?.reset(); // each "I am human" token works once
-    if (!r.session) return msg(r.error ?? 'That email and password don’t match.');
-    await sb.auth.setSession(r.session);
+    const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
+    if (error) return msg('That email and password don’t match.');
     const { data: ok } = await sb.rpc('begin_admin_login');
     await sb.auth.signOut({ scope: 'local' });
     if (!ok) return msg('This account doesn’t have admin access.');
-    pwToken = r.session.access_token;
-    const sent = await code('send');
-    if (sent.error) return msg(sent.error);
+    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    if (sent) return msg('We couldn’t send the code. Please wait a minute and try again.');
     q('[data-email]').textContent = email;
     view('code');
     q('#a-code').focus();
   });
 
   onSubmit(q('[data-form="code"]'), async (f) => {
-    const r = await code('verify', f.code.trim());
-    if (!r.session) return msg(r.error ?? 'That code didn’t work. Check the latest email.');
-    await sb.auth.setSession(r.session);
+    const { error } = await sb.auth.verifyOtp({ email, token: f.code.trim(), type: 'email' });
+    if (error) return msg('That code didn’t work. Check the latest email.');
     const { data: ok } = await sb.rpc('finish_admin_login');
     if (ok) return start();
     await sb.auth.signOut({ scope: 'local' });
     view('password');
     msg('That took longer than 10 minutes. Please start again.');
   });
-  q('[data-resend]').addEventListener('click', async () => { const r = await code('send'); msg(r.error ?? 'A new code is on its way.'); });
   q('[data-restart]').addEventListener('click', () => view('password'));
   q('[data-logout]').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); });
   start();
@@ -172,9 +159,9 @@ async function start() {
 // ===== Areas =====
 const panel = () => q('[data-panel]');
 const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, employees, history, security, account };
+const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
-  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails']] : []), ...(me.role === 'founder' ? [['security', 'Security']] : []),
+  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails']] : []),
   ['account', 'Your password']];
 
 async function route() {
@@ -1224,9 +1211,8 @@ function person(p?: Row) {
 // ===== History (REQUIREMENTS §28) =====
 const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
   customers: 'customer', projects: 'project', offering_policies: 'service payment terms', subscriptions: 'subscription', dues: 'due',
-  billing_tasks: 'billing task', app_settings: 'setting', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense',
-  login_locks: 'account lock', login_ip_blocks: 'network block' };
-const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted', unlock: 'Removed', unblock: 'Removed' };
+  billing_tasks: 'billing task', app_settings: 'setting', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
+const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {
   const [{ data, error }, who] = await Promise.all([
@@ -1240,40 +1226,7 @@ async function history() {
       h('span', null, `By ${who[a.actor] ?? (a.actor ? 'a staff member' : 'the system')}`),
       a.detail && h('span', { class: 'muted' }, a.action === 'update'
         ? Object.entries(a.detail).map(([k, v]) => `${k}: ${short(v)}`).join(' · ')
-        : a.detail.name ?? a.detail.title ?? a.detail.email ?? ''))));
-}
-
-// ===== Security (founder only, DECISIONS D65): failed logins, locked accounts, blocked networks =====
-// Adapted from a dense audit-log table (21st.dev "Audit Log Table"): monospace network ids, a coloured status,
-// one action per row. Networks are shown as the first characters of their keyed hash, never as an address.
-const LOGIN_KIND: Row = { admin: 'Admin', employee: 'Employee', customer: 'Customer' };
-const REASON: Row = { bad_password: 'Wrong password', bad_code: 'Wrong code', no_code: 'Expired or used code', code_limit: 'Too many code requests',
-  locked: 'Tried while locked', ip_blocked: 'Tried from a blocked network', human_check: 'Failed the human check' };
-const until = (iso: string) => { const m = Math.max(1, Math.ceil((Date.parse(iso) - Date.now()) / 60000)); return m >= 60 ? `${Math.round(m / 60)} h left` : `${m} min left`; };
-async function security() {
-  const { data, error } = await sb.rpc('security_overview');
-  if (error) return msg(why(error.message));
-  const act = (fn: string, args: Row) => async () => {
-    const { error: e } = await sb.rpc(fn, args);
-    if (e) return msg(why(e.message));
-    route();
-  };
-  show(h('h2', null, 'Security'),
-    h('p', { class: 'muted' }, 'Five wrong tries in 15 minutes lock an email (15 minutes, then 30, 60 … up to 24 hours). Fifty failures from one network in an hour block it from every login for 24 hours. Locks and blocks end on their own; removing one here is recorded in History.'),
-    h('h3', null, 'Blocked networks'),
-    data.blocks.length ? table(['Network', 'Blocked until', ''], data.blocks.map((b: Row) => [
-      h('code', null, b.ip), h('span', null, h('span', { class: 'urgent' }, 'Blocked'), ' ', `${when(b.blocked_until)} · ${until(b.blocked_until)}`),
-      btn('Unblock', act('security_unblock', { p_ip: b.ip_hash })),
-    ])) : h('p', { class: 'muted' }, 'No network is blocked.'),
-    h('h3', null, 'Locked accounts'),
-    data.locks.length ? table(['Email', 'Locked until', 'Lock', ''], data.locks.map((l: Row) => [
-      l.email, `${when(l.locked_until)} · ${until(l.locked_until)}`, `Lock ${l.level} in a row`,
-      btn('Unlock', act('security_unlock', { p_key: l.key_hash })),
-    ])) : h('p', { class: 'muted' }, 'No account is locked.'),
-    h('h3', null, 'Recent failed logins'),
-    data.failures.length ? table(['When', 'Email', 'Login', 'Reason', 'Network', 'Browser'], data.failures.map((f: Row) => [
-      when(f.at), f.email, LOGIN_KIND[f.kind] ?? f.kind, REASON[f.reason] ?? f.reason, h('code', null, f.ip), short(f.user_agent ?? ''),
-    ])) : h('p', { class: 'muted' }, 'No failed logins in the last 90 days.'));
+        : a.detail.name ?? a.detail.title ?? ''))));
 }
 
 async function account() {
