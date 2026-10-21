@@ -1,5 +1,6 @@
 ---
-// Customer account: who is signed in, their waitlists, log out. No project portal (REQUIREMENTS §9).
+// Customer account: who is signed in, their waitlists, log out, and withdraw consent and delete (DECISIONS D71).
+// No project portal (REQUIREMENTS §9).
 import Site from '../layouts/Site.astro';
 ---
 <Site title="Your account">
@@ -16,31 +17,87 @@ import Site from '../layouts/Site.astro';
       <p>Project updates, proposals and approvals happen with us on WhatsApp.</p>
       <a class="btn btn--quiet" href="/login?logout=1">Log out</a>
     </div>
+    <section class="tile span-8 privacy" aria-labelledby="pa">
+      <h2 id="pa" class="h">Privacy and account</h2>
+      <p>You can leave any waitlist above at any time. To withdraw your consent, delete your account: this erases your login,
+        waitlists, enquiries and any reviews’ name and email. Records we must keep by law (projects, invoices, payments and refunds)
+        stay with us, no longer linked to a login.</p>
+      <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+      <button class="btn btn--danger" type="button" data-delete aria-expanded="false" aria-controls="confirm">Withdraw consent and delete my account</button>
+      <div class="confirm" id="confirm" hidden>
+        <p><strong>Delete your account for good?</strong> This can’t be undone. You will be logged out.</p>
+        <div class="row">
+          <button class="btn btn--danger" type="button" data-yes>Yes, delete my account</button>
+          <button class="btn btn--quiet" type="button" data-no>Cancel</button>
+        </div>
+      </div>
+      <p data-gone hidden tabindex="-1"><strong>Your account is deleted.</strong> We’ll email you a confirmation. <a href="/">Back to the homepage</a></p>
+    </section>
   </div>
 </Site>
 
 <script>
-  import { sb } from '../scripts/auth';
-  const list = document.querySelector<HTMLUListElement>('[data-list]')!;
+  import { sb, token } from '../scripts/auth';
+  const q = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  const list = q<HTMLUListElement>('[data-list]');
   const { data } = (await sb?.auth.getUser()) ?? { data: { user: null } };
   if (!sb || !data.user) {
     location.replace('/login?next=/account');
   } else {
     const u = data.user;
-    document.querySelector('[data-who]')!.textContent = u.user_metadata?.name || u.user_metadata?.full_name || 'Your account';
-    document.querySelector('[data-email]')!.textContent = u.email ?? '';
-    const { data: rows } = await sb.from('waitlist').select('created_at, offerings(name, slug)').eq('user_id', u.id);
-    list.replaceChildren(...(rows?.length ? rows : [null]).map((r: any) => {
-      const li = document.createElement('li');
-      if (!r) { li.textContent = 'You haven’t joined any waitlists.'; li.className = 'muted'; return li; }
-      li.append(Object.assign(document.createElement('a'), { href: `/products/${r.offerings.slug}`, textContent: r.offerings.name, className: 'link' }));
-      return li;
-    }));
+    q('[data-who]').textContent = u.user_metadata?.name || u.user_metadata?.full_name || 'Your account';
+    q('[data-email]').textContent = u.email ?? '';
+    const load = async () => {
+      const { data: rows } = await sb.from('waitlist').select('offering_id, offerings(name, slug)').eq('user_id', u.id);
+      list.replaceChildren(...(rows?.length ? rows : [null]).map((r: any) => {
+        const li = document.createElement('li');
+        if (!r) { li.textContent = 'You haven’t joined any waitlists.'; li.className = 'muted'; return li; }
+        const leave = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn--quiet', textContent: 'Leave' });
+        leave.setAttribute('aria-label', `Leave the waitlist for ${r.offerings.name}`);
+        leave.addEventListener('click', async () => {
+          leave.disabled = true;
+          await sb.from('waitlist').delete().eq('user_id', u.id).eq('offering_id', r.offering_id);
+          load();
+        });
+        li.append(Object.assign(document.createElement('a'), { href: `/products/${r.offerings.slug}`, textContent: r.offerings.name, className: 'link' }), leave);
+        return li;
+      }));
+    };
+    load();
+
+    const ask = q<HTMLButtonElement>('[data-delete]'), box = q('#confirm'), msg = q('[data-msg]');
+    const open = (on: boolean) => { box.hidden = !on; ask.setAttribute('aria-expanded', String(on)); (on ? q('[data-no]') : ask).focus(); };
+    ask.addEventListener('click', () => open(box.hidden));
+    q('[data-no]').addEventListener('click', () => open(false));
+    q('[data-yes]').addEventListener('click', async (e) => {
+      const yes = e.currentTarget as HTMLButtonElement;
+      yes.disabled = true;
+      msg.hidden = true;
+      const res = await fetch('/api/account/delete', { method: 'POST', headers: { authorization: `Bearer ${await token()}` } }).catch(() => null);
+      yes.disabled = false;
+      if (!res?.ok) {
+        msg.textContent = ((await res?.json().catch(() => ({}))) as { error?: string } | undefined)?.error ?? 'Could not reach the server. Nothing was deleted.';
+        msg.hidden = false;
+        return msg.focus();
+      }
+      await sb.auth.signOut({ scope: 'local' });
+      document.querySelectorAll<HTMLElement>('.board > :not(.privacy), .privacy > :not(h2, [data-gone])').forEach((n) => (n.hidden = true));
+      q('[data-who]').textContent = 'Account deleted';
+      q('[data-email]').textContent = '';
+      q('[data-gone]').hidden = false;
+      q('[data-gone]').focus();
+    });
   }
 </script>
 
 <style>
   .h { font-size: var(--step-lead); letter-spacing: -0.02em; margin-bottom: 16px; }
   .list { display: grid; gap: 8px; }
+  .list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 20px; min-height: 220px; }
+  .privacy { display: grid; gap: 16px; justify-items: start; }
+  .privacy [hidden] { display: none; }
+  .confirm { display: grid; gap: 12px; padding: 16px; border-left: 4px solid var(--danger); background: var(--surface); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn--danger { background: var(--danger); color: var(--bg); }
 </style>

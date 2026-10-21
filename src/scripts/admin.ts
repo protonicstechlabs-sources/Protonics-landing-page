@@ -77,6 +77,7 @@ const why = (m = '') =>
   : m.includes('only_founders_set_reports') ? 'Only the founders can switch employee reports on or off.'
   : m.includes('bad_dates') ? 'Pick a date range of up to one year.'
   : m.includes('app_settings_site_url') ? 'Enter the site address starting with https://, with nothing after the domain.'
+  : m.includes('app_settings_policy_version') ? 'Use up to 60 letters, numbers, dots, dashes or underscores, with no spaces.'
   : m.includes('not_allowed') ? 'You don’t have permission to do that.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
   : m.includes('foreign key') ? 'This is still linked to other records (payments, team or projects), so it can’t be deleted.'
@@ -177,9 +178,9 @@ async function start() {
 // ===== Areas =====
 const panel = () => q('[data-panel]');
 const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, employees, history, account };
+const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, privacy: privacyPanel, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
-  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails']] : []),
+  ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails'], ['privacy', 'Privacy requests']] : []),
   ['account', 'Your password']];
 
 async function route() {
@@ -1124,7 +1125,7 @@ async function analyticsPanel() {
 }
 
 // ===== Reports and emails (founders): sending switch, email address for links, queue, today's report =====
-const KIND: Row = { billing: 'Billing', report: 'Daily report', review_request: 'Review request', waitlist: 'Waitlist' };
+const KIND: Row = { billing: 'Billing', report: 'Daily report', review_request: 'Review request', waitlist: 'Waitlist', privacy: 'Privacy request' };
 async function reportsPanel() {
   if (!founderish()) return show(h('p', null, 'Only the founders can see this page.'));
   const head = { count: 'exact' as const, head: true };
@@ -1149,6 +1150,13 @@ async function reportsPanel() {
     if (!/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(v)) return msg('Enter the site address starting with https://, with nothing after the domain.');
     if (await save(upd('app_settings', 'site_url', { value: v }, 'key'))) reportsPanel();
   });
+  // Saved with every new consent (DECISIONS D69). Change it when a new Privacy Policy version is published.
+  const policy = onSubmit(h('form', { class: 'row', novalidate: true },
+    h('label', { class: 'check' }, 'Privacy Policy version',
+      h('input', { name: 'version', value: settings.privacy_policy_version ?? '', required: true, maxlength: 60, class: 'inline-input', style: 'max-width: 240px' })),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Save')), async (f) => {
+    if (await save(upd('app_settings', 'privacy_policy_version', { value: f.version.trim() }, 'key'))) reportsPanel();
+  });
   show(h('h2', null, 'Reports and emails'),
     h('div', { class: 'item stack' },
       h('h3', null, 'Customer emails'),
@@ -1160,6 +1168,10 @@ async function reportsPanel() {
         if (await save(upd('app_settings', 'customer_emails_live', { value: on }, 'key'))) reportsPanel();
       } }), 'Send emails to customers'),
       site),
+    h('div', { class: 'item stack' },
+      h('h3', null, 'Privacy Policy version'),
+      h('p', { class: 'muted' }, 'Saved with every consent given on the site’s forms. Change it when a new version of the Privacy Policy is published.'),
+      policy),
     h('div', { class: 'stats' },
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
@@ -1171,6 +1183,30 @@ async function reportsPanel() {
       : m.status === 'sent' ? `Sent ${when(m.sent_at)}` : cap(m.status)])),
     h('h3', null, 'Today’s report so far'),
     h('div', { class: 'item' }, h('strong', null, preview.subject), h('p', { class: 'report-text' }, preview.text)));
+}
+
+// ===== Privacy requests (DECISIONS D71–D74): carried out automatically; Done once any manual work is finished =====
+const RESULT: [string, string][] = [['enquiries_erased', 'Enquiries erased'], ['reviews_anonymised', 'Reviews anonymised'], ['waitlists_left', 'Waitlists left'],
+  ['emails_erased', 'Queued emails erased'], ['customer_records_kept', 'Customer records kept by law']];
+async function privacyPanel() {
+  if (!founderish()) return show(h('p', null, 'Only the founders can see this page.'));
+  const { data, error } = await sb.from('privacy_requests').select('*').order('carried_out_at', { ascending: false }).limit(100);
+  if (error) return msg(why(error.message));
+  show(h('h2', null, 'Privacy requests'),
+    h('p', { class: 'muted' }, 'Requests to withdraw consent or delete data are carried out automatically. Finish anything outside the website by hand (for example WhatsApp chats or Gmail), then mark the request done. Marking it done also clears the stored email.'),
+    empty(data, 'No requests yet.'),
+    data.map((r: Row) => h('article', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', null, r.kind === 'delete' ? 'Delete my data' : 'Withdraw consent'),
+        h('span', { class: 'tag' }, r.status === 'done' ? 'Done' : 'Needs a check'), h('span', { class: 'muted' }, when(r.carried_out_at))),
+      dl([['Email', r.email], ['Came from', r.source === 'account' ? 'Their account page' : 'Emailed link'],
+        ['Login', r.result?.login_deleted ? 'Deleted' : r.result?.staff_login_kept ? 'Staff login, not deleted: handle by hand' : 'None'],
+        ...RESULT.map(([k, label]) => [label, r.result?.[k] ? String(r.result[k]) : ''] as [string, string]), ['Marked done', when(r.done_at)]]),
+      r.status === 'open' && h('div', { class: 'row' }, btn('Mark done', async () => {
+        if (!confirm('Mark this request done? Do this once any manual work is finished. The stored email is cleared.')) return;
+        const { data: ok, error: e } = await sb.rpc('privacy_request_done', { p_id: r.id });
+        if (e || !ok) return msg(why(e?.message ?? 'not_allowed'));
+        privacyPanel();
+      }, false)))));
 }
 
 // ===== Employees =====
@@ -1229,8 +1265,8 @@ function person(p?: Row) {
 // ===== History (REQUIREMENTS §28) =====
 const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
   customers: 'customer', projects: 'project', offering_policies: 'service payment terms', subscriptions: 'subscription', dues: 'due',
-  billing_tasks: 'billing task', app_settings: 'setting', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
-const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted' };
+  billing_tasks: 'billing task', app_settings: 'setting', privacy_requests: 'privacy request', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
+const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted', erase: 'Carried out', done: 'Marked done:' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {
   const [{ data, error }, who] = await Promise.all([

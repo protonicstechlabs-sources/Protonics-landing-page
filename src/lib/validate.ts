@@ -4,6 +4,9 @@ import { z } from 'astro/zod';
 const text = (max: number) => z.string().trim().max(max);
 const email = z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'Enter a valid email address.');
 
+// The unticked-by-default "I agree to the Privacy Policy" box (DECISIONS D70). A browser sends "on" only when ticked.
+const consent = z.literal('on', { message: 'Please tick to agree to the Privacy Policy.' }).transform(() => true);
+
 // The form's datetime-local value has no time zone; Protonics schedules in IST (REQUIREMENTS §11).
 export const istToIso = (local: string) => (local ? new Date(`${local}:00+05:30`).toISOString() : '');
 
@@ -21,6 +24,7 @@ export const enquirySchema = z.object({
   flexible_window: text(200).optional().default(''),
   referral: text(200).optional().default(''),
   urgent: z.preprocess((v) => v === 'on' || v === 'true' || v === true, z.boolean()).default(false),
+  consent,
 }).superRefine((v, ctx) => {
   if (!v.preferred_at && !v.flexible_window) {
     ctx.addIssue({ code: 'custom', path: ['flexible_window'], message: 'Pick a time, or tell us when generally suits you.' });
@@ -47,6 +51,13 @@ export const reviewSchema = z.object({
   body: text(2000).min(1, 'Please write a few words.'),
   work_post_id: z.string().uuid().optional().or(z.literal('')).default(''),
   offering_id: z.string().uuid().optional().or(z.literal('')).default(''),
+  consent,
+});
+
+// /privacy/request (DECISIONS D71).
+export const privacyRequestSchema = z.object({
+  email,
+  kind: z.enum(['delete', 'withdraw'], { message: 'Choose what you want us to do.' }),
 });
 
 export function parseEnquiry(form: FormData) {
@@ -61,6 +72,11 @@ export function parseEnquiry(form: FormData) {
 
 export function parseReview(form: FormData) {
   const r = reviewSchema.safeParse(Object.fromEntries(form));
+  return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
+}
+
+export function parsePrivacyRequest(form: FormData) {
+  const r = privacyRequestSchema.safeParse(Object.fromEntries(form));
   return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
 }
 

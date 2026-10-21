@@ -1,0 +1,55 @@
+---
+// The emailed link (DECISIONS D71). Opening it changes nothing; only the button does, so email scanners that
+// open links can't carry out a request. The one-time token is in the address fragment, never sent to a server log.
+import Site from '../../layouts/Site.astro';
+---
+<Site title="Confirm your request">
+  <div class="board top">
+    <div class="span-7 box" data-box>
+      <h1>Confirm your request</h1>
+      <p>This deletes your account and waitlists if you have one, erases your enquiries and shows your reviews as “Former customer”.
+        Records we must keep by law (projects, invoices, payments and refunds) stay with us. This can’t be undone.</p>
+      <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+      <div class="row">
+        <button class="btn btn--danger" type="button" data-yes>Confirm and delete my data</button>
+        <a class="btn btn--quiet" href="/">Cancel</a>
+      </div>
+    </div>
+    <div class="span-7 box" data-done hidden tabindex="-1">
+      <h1>Done</h1>
+      <p>Your request is carried out. We’ll email you a confirmation.</p>
+      <a class="btn" href="/">Back to the homepage</a>
+    </div>
+  </div>
+</Site>
+
+<script>
+  const token = new URLSearchParams(location.hash.slice(1)).get('t') ?? '';
+  const msg = document.querySelector<HTMLElement>('[data-msg]')!;
+  const yes = document.querySelector<HTMLButtonElement>('[data-yes]')!;
+  const fail = (text: string) => { msg.textContent = text; msg.hidden = false; msg.focus(); };
+  if (!token) { yes.hidden = true; fail('This link is incomplete. Please open the full link from the email, or send a new request.'); }
+  yes.addEventListener('click', async () => {
+    yes.disabled = true;
+    const res = await fetch('/api/privacy/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => null);
+    yes.disabled = false;
+    if (!res?.ok) {
+      if (res?.status === 410) yes.hidden = true;
+      return fail(((await res?.json().catch(() => ({}))) as { error?: string } | undefined)?.error ?? 'Could not reach the server. Nothing was changed.');
+    }
+    history.replaceState(null, '', location.pathname);
+    document.querySelector<HTMLElement>('[data-box]')!.hidden = true;
+    const done = document.querySelector<HTMLElement>('[data-done]')!;
+    done.hidden = false;
+    done.focus();
+  });
+</script>
+
+<style>
+  .top { padding-top: clamp(32px, 6vw, 96px); }
+  .box { display: grid; gap: 16px; justify-items: start; padding: 0 8px; }
+  .box h1 { font-size: var(--step-head); }
+  .box[hidden], [hidden] { display: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn--danger { background: var(--danger); color: var(--bg); }
+</style>

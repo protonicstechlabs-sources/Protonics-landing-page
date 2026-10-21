@@ -23,6 +23,10 @@ async function hmac(secret: string, text: string) {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join(''); // hex encoding, taste-skill-ignore
 }
 
+// Emailed one-time links (privacy requests) are stored only as this hash.
+export const sha256 = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join(''); // taste-skill-ignore
+
 // Rate limits key on a keyed hash, so raw IP addresses are never stored.
 export const ipHash = (ip: string) => hmac(env.IP_HASH_SALT || 'dev-salt', ip);
 // Analytics: the same visitor gets a new id every day (India date), so no one can be followed across days.
@@ -61,5 +65,6 @@ export async function sendEmail(to: string | string[], subject: string, text: st
 export const dbMessage = (msg = '') =>
   msg.includes('rate_limited') ? 'Too many submissions from your network. Please try again in an hour.'
   : msg.includes('too_soon') ? 'That time is too soon. Calls need 24 hours’ notice, in-person meetings 36 hours.'
+  : msg.includes('consent_required') ? 'Please tick to agree to the Privacy Policy.'
   : msg.includes('unknown_offering') ? 'One of the chosen services is no longer available. Please refresh and try again.'
   : 'Something went wrong on our side. Please try again, or message us on WhatsApp.';

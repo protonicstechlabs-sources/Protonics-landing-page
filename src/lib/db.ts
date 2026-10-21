@@ -73,13 +73,14 @@ export function track(locals: App.Locals, kind: 'view' | 'enquiry' | 'waitlist' 
   locals.cfContext?.waitUntil(p);
 }
 
-// The signed-in customer behind a request, only if that session finished password + code, or used Google (DECISIONS D7).
-export async function verifiedCustomer(request: Request) {
+// The signed-in customer behind a request, only if that session finished password + code, or used Google (DECISIONS D7),
+// and, unless only the login is checked, once their consent is recorded (D70).
+export async function verifiedCustomer(request: Request, check: 'customer_ready' | 'customer_ok' = 'customer_ready') {
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   if (!token) return null;
   const { data } = await serverDb().auth.getUser(token);
   if (!data.user) return null;
-  const { data: ok } = await userDb(token).rpc('customer_ok');
+  const { data: ok } = await userDb(token).rpc(check);
   return ok ? { user: data.user, token } : null;
 }
 

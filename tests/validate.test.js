@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { istToIso, parseEnquiry, parseReview, safeNext } from '../src/lib/validate';
+import { istToIso, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
 
 const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
 const ist = (hoursAhead) => {
@@ -7,7 +7,7 @@ const ist = (hoursAhead) => {
   const d = new Date(Date.now() + hoursAhead * 3600e3 + 5.5 * 3600e3);
   return d.toISOString().slice(0, 16);
 };
-const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', flexible_window: 'evenings' };
+const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', flexible_window: 'evenings', consent: 'on' };
 
 describe('enquiry form', () => {
   it('accepts a valid enquiry with several services', () => {
@@ -37,11 +37,25 @@ describe('enquiry form', () => {
 
 describe('review form', () => {
   it('accepts name, email, 1-5 stars and feedback', () => {
-    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great' })).ok).toBe(true);
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great', consent: 'on' })).ok).toBe(true);
   });
   it('rejects ratings outside 1-5', () => {
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '6', body: 'x' })).errors.rating).toBeTruthy();
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '0', body: 'x' })).errors.rating).toBeTruthy();
+  });
+});
+
+describe('privacy consent (D70)', () => {
+  it('the enquiry and review forms are refused unless the box is ticked', () => {
+    const { consent, ...unticked } = base;
+    expect(parseEnquiry(fd(unticked)).errors).toEqual({ consent: 'Please tick to agree to the Privacy Policy.' });
+    expect(parseEnquiry(fd({ ...base, consent: 'yes' })).errors.consent).toBeTruthy();
+    expect(parseEnquiry(fd(base)).data.consent).toBe(true);
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great' })).errors.consent).toBeTruthy();
+  });
+  it('a data request needs an email and delete or withdraw', () => {
+    expect(parsePrivacyRequest(fd({ email: 'A@B.in', kind: 'withdraw' })).data).toEqual({ email: 'a@b.in', kind: 'withdraw' });
+    expect(Object.keys(parsePrivacyRequest(fd({ email: 'x', kind: 'sell' })).errors).sort()).toEqual(['email', 'kind']);
   });
 });
 

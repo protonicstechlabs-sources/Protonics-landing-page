@@ -1,6 +1,7 @@
 // Runs the real migrations in an in-process Postgres (PGlite) with Supabase's auth stand-ins,
 // then checks the row-level security rules from REQUIREMENTS as each kind of user.
 import { PGlite } from '@electric-sql/pglite';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -66,12 +67,13 @@ beforeAll(async () => {
       ('10000000-0000-0000-0000-000000000004', 'product', 'cam', 'Camera kit', 'hardware', 'waitlist', now() - interval '1 day');
     insert into reviews (name, email, rating, body, status) values
       ('Asha', 'asha@example.com', 5, 'Good', 'approved'), ('Ravi', 'ravi@example.com', 4, 'Pending one', 'pending');
+    insert into consents (user_id, form, policy_version) values ('${ids.customer}', 'signup', 'test');
   `);
 });
 
 const enquiry = (extra = {}) => JSON.stringify({
   name: 'Meena', email: 'meena@example.com', phone: '+91 98765 43210', meeting_type: 'call',
-  flexible_window: 'weekday evenings', offering_ids: ['10000000-0000-0000-0000-000000000001'], ...extra,
+  flexible_window: 'weekday evenings', offering_ids: ['10000000-0000-0000-0000-000000000001'], consent: true, ...extra,
 });
 
 describe('public visitor', () => {
@@ -720,5 +722,167 @@ describe('emails, reports and analytics (slice 12)', () => {
   });
   it('site address setting must be an https address', async () => {
     expect(await fails(as('founder', `update app_settings set value = '"http://evil.example"' where key = 'site_url'`))).toMatch(/app_settings_site_url/);
+  });
+});
+
+describe('privacy consent and data rights (D68–D74)', () => {
+  const Q = (sql, params) => db.query(sql, params);
+  const svc = (sql, params) => as('service', sql, params).then((r) => r.rows);
+  const one = async (sql, params) => (await svc(sql, params))[0];
+  const sha = (t) => createHash('sha256').update(t).digest('hex');
+  const review = (email, extra = {}) => JSON.stringify({ name: 'Kavya', email, rating: 5, body: 'Lovely work', consent: true, ...extra });
+  const CAM = '10000000-0000-0000-0000-000000000004';
+  ids.gnew = '00000000-0000-0000-0000-0000000000b1';
+  ids.leaver = '00000000-0000-0000-0000-0000000000b2';
+  beforeAll(() => db.exec(`
+    insert into auth.users (id, email) values ('${ids.gnew}', 'gnew@example.com'), ('${ids.leaver}', 'leaver@example.com');
+    insert into logins (user_id, session_id) select id, ('5' || substr(id::text, 2))::uuid from auth.users where id in ('${ids.gnew}', '${ids.leaver}');
+  `));
+
+  it('enquiries and reviews are refused without the tick, by the database too', async () => {
+    expect(await fails(svc(`select submit_enquiry($1, 'ip-pc1')`, [enquiry({ consent: false })]))).toMatch(/consent_required/);
+    expect(await fails(svc(`select submit_enquiry($1, 'ip-pc1')`, [enquiry({ consent: undefined })]))).toMatch(/consent_required/);
+    expect(await fails(svc(`select submit_review($1, 'ip-pc1')`, [review('k@example.com', { consent: undefined })]))).toMatch(/consent_required/);
+    expect((await one(`select count(*)::int n from enquiries where ip_hash = 'ip-pc1'`)).n).toBe(0);
+  });
+  it('a ticked form saves its consent with the current policy version, and no readable email', async () => {
+    await as('founder', `update app_settings set value = '"v-2026-11"' where key = 'privacy_policy_version'`);
+    await svc(`select submit_enquiry($1, 'ip-pc2')`, [enquiry({ email: 'Nila@Example.com' })]);
+    await svc(`select submit_review($1, 'ip-pc2')`, [review('nila@example.com')]);
+    const rows = await svc(`select * from consents where ip_hash = 'ip-pc2' order by id`);
+    expect(rows.map((r) => [r.form, r.action, r.policy_version, r.email_hash, r.user_id])).toEqual([
+      ['enquiry', 'given', 'v-2026-11', sha('nila@example.com'), null],
+      ['review', 'given', 'v-2026-11', sha('nila@example.com'), null],
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/@/);
+  });
+  it('the policy version is a founder setting with a checked format', async () => {
+    expect(await fails(as('founder', `update app_settings set value = '"has spaces"' where key = 'privacy_policy_version'`))).toMatch(/app_settings_policy_version/);
+    expect((await as('employee', `update app_settings set value = '"x"' where key = 'privacy_policy_version' returning key`)).rows).toEqual([]);
+  });
+  it('consent rows are never changed or deleted, and only the server touches them', async () => {
+    expect(await fails(Q(`update consents set policy_version = 'x'`))).toMatch(/consents_are_permanent/);
+    expect(await fails(Q(`delete from consents`))).toMatch(/consents_are_permanent/);
+    expect(await fails(as('founder', `select * from consents`))).toMatch(/permission denied/);
+    expect(await fails(as('customer', `select record_consent($1, 'x@y.z', 'signup', 'ip')`, [ids.customer]))).toMatch(/permission denied/);
+  });
+
+  it('Google sign-up: the new account can do nothing until its consent is recorded, then it is recorded once', async () => {
+    const google = { amr: amr('oauth') };
+    const join = () => as('gnew', `insert into waitlist (offering_id) values ('${CAM}')`, [], google);
+    expect((await as('gnew', 'select customer_ok() ok, customer_ready() ready, has_consent() c', [], google)).rows[0]).toEqual({ ok: true, ready: false, c: false });
+    expect(await fails(join())).toMatch(/row-level security/);
+    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g') r`, [ids.gnew])).r).toBe(true);
+    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g') r`, [ids.gnew])).r).toBe(null);
+    await join();
+    expect(await svc(`select form, policy_version from consents where user_id = $1`, [ids.gnew])).toEqual([{ form: 'google', policy_version: 'v-2026-11' }]);
+  });
+
+  describe('withdraw consent and delete my account', () => {
+    let enqId, revId, res;
+    beforeAll(async () => {
+      await Q(`insert into consents (user_id, form, policy_version) values ($1, 'signup', 'v1')`, [ids.leaver]);
+      await as('leaver', `insert into waitlist (offering_id) values ('${CAM}')`);
+      enqId = (await one(`select submit_enquiry($1, 'ip-l') id`, [enquiry({ email: 'Leaver@example.com', name: 'Leela', phone: '+91 90000 11111' })])).id;
+      revId = (await one(`select submit_review($1, 'ip-l') id`, [review('leaver@example.com', { name: 'Leela R' })])).id;
+      await as('founder', `update enquiries set status = 'contacted' where id = $1`, [enqId]);
+      await as('founder', `update reviews set status = 'approved' where id = $1`, [revId]);
+      await Q(`insert into customers (id, name, email, phone, enquiry_id) values ('c0000000-0000-0000-0000-0000000000b2', 'Leela', 'leaver@example.com', '+91 90000 11111', $1)`, [enqId]);
+      await Q(`insert into projects (id, customer_id, title) values ('d0000000-0000-0000-0000-0000000000b2', 'c0000000-0000-0000-0000-0000000000b2', 'Leela site')`);
+      await Q(`insert into payments (project_id, amount, method, paid_on, reference) values ('d0000000-0000-0000-0000-0000000000b2', 50000, 'upi', '2026-10-01', 'LEELA-1')`);
+      await Q(`insert into email_queue (to_email, subject, body, kind) values ('leaver@example.com', 'How did we do?', 'Hi Leela', 'review_request')`);
+      res = (await one(`select privacy_delete_account($1, 'ip-l') r`, [ids.leaver])).r;
+    });
+
+    it('deletes the login, its sessions and waitlists', async () => {
+      expect((await Q(`select count(*)::int n from auth.users where id = $1`, [ids.leaver])).rows[0].n).toBe(0);
+      expect((await one(`select count(*)::int n from logins where user_id = $1`, [ids.leaver])).n).toBe(0);
+      expect((await one(`select count(*)::int n from waitlist where user_id = $1`, [ids.leaver])).n).toBe(0);
+      expect(res).toMatchObject({ login_deleted: true, waitlists_left: 1, enquiries_erased: 1, reviews_anonymised: 1, customer_records_kept: 1 });
+    });
+    it('erases enquiries and queued emails, and anonymises reviews', async () => {
+      expect((await one(`select count(*)::int n from enquiries where lower(email) = 'leaver@example.com'`)).n).toBe(0);
+      expect(await one(`select name, email, ip_hash, rating, body from reviews where id = $1`, [revId]))
+        .toEqual({ name: 'Former customer', email: null, ip_hash: null, rating: 5, body: 'Lovely work' });
+      expect(await svc(`select kind, subject from email_queue where to_email = 'leaver@example.com'`)).toEqual([{ kind: 'privacy', subject: 'Your request is done' }]);
+    });
+    it('keeps the legal records (customer, project, payment), which were never linked to the login', async () => {
+      expect(await one(`select name, email, enquiry_id from customers where id = 'c0000000-0000-0000-0000-0000000000b2'`))
+        .toEqual({ name: 'Leela', email: 'leaver@example.com', enquiry_id: null });
+      expect((await one(`select count(*)::int n from payments where reference = 'LEELA-1'`)).n).toBe(1);
+    });
+    it('History keeps what happened but no copy of the erased details', async () => {
+      const hist = await svc(`select action, entity, detail from audit_log where entity_id in ($1, $2) order by id`, [enqId, revId]);
+      expect(hist.map((x) => [x.action, x.entity])).toEqual([['update', 'enquiries'], ['update', 'reviews'], ['delete', 'enquiries'], ['update', 'reviews']]);
+      expect(JSON.stringify(hist)).not.toMatch(/Leela|leaver/);
+      const entry = await one(`select detail from audit_log where entity = 'privacy_requests' and action = 'erase' order by id desc limit 1`);
+      expect(entry.detail.title).toBe('Delete my data (from their account): 1 enquiries erased, 1 reviews anonymised, 1 waitlists left, login deleted');
+      expect(JSON.stringify(entry)).not.toMatch(/@|Leela/);
+    });
+    it('adds a withdrawal row and keeps the original consent unchanged', async () => {
+      expect(await svc(`select form, action, policy_version from consents where user_id = $1 order by id`, [ids.leaver])).toEqual([
+        { form: 'signup', action: 'given', policy_version: 'v1' },
+        { form: 'account', action: 'withdrawn', policy_version: 'v-2026-11' },
+      ]);
+    });
+    it('staff logins cannot be deleted this way', async () => {
+      expect(await fails(svc(`select privacy_delete_account($1, 'ip')`, [ids.founder]))).toMatch(/staff_account/);
+    });
+  });
+
+  describe('emailed requests (no account)', () => {
+    const ask = (email, hash, ip = 'ip-q') => svc(`select privacy_request_new($1, 'delete', $2, $3)`, [email, hash, ip]);
+    const confirm = (hash) => svc(`select privacy_request_confirm($1) r`, [hash]).then((r) => r[0].r);
+
+    it('the link works once', async () => {
+      await svc(`select submit_review($1, 'ip-q1')`, [review('guest@example.com', { name: 'Guest G' })]);
+      await ask('Guest@Example.com', sha('tok-1'));
+      expect(await fails(confirm(sha('wrong')))).toMatch(/link_invalid/);
+      expect(await confirm(sha('tok-1'))).toMatchObject({ reviews_anonymised: 1, login_deleted: false });
+      expect(await fails(confirm(sha('tok-1')))).toMatch(/link_invalid/);
+      expect((await one(`select count(*)::int n from reviews where lower(email) = 'guest@example.com'`)).n).toBe(0);
+      expect(await svc(`select user_id, form, action from consents where email_hash = $1 and action = 'withdrawn'`, [sha('guest@example.com')]))
+        .toEqual([{ user_id: null, form: 'request', action: 'withdrawn' }]);
+    });
+    it('the link expires after 24 hours', async () => {
+      await ask('late@example.com', sha('tok-2'));
+      await Q(`update privacy_requests set expires_at = now() - interval '1 second' where token_hash = $1`, [sha('tok-2')]);
+      expect(await fails(confirm(sha('tok-2')))).toMatch(/link_invalid/);
+    });
+    it('an emailed request also deletes a customer login with that address', async () => {
+      await ask('gnew@example.com', sha('tok-3'));
+      expect(await confirm(sha('tok-3'))).toMatchObject({ login_deleted: true, waitlists_left: 1 });
+      expect((await Q(`select count(*)::int n from auth.users where id = $1`, [ids.gnew])).rows[0].n).toBe(0);
+    });
+    it('limits: 5 requests per IP an hour, 3 per email a day', async () => {
+      for (let i = 0; i < 5; i++) await ask(`ip${i}@example.com`, sha(`ip-${i}`), 'ip-flood');
+      expect(await fails(ask('ip9@example.com', sha('ip-9'), 'ip-flood'))).toMatch(/rate_limited/);
+      for (let i = 0; i < 3; i++) await ask('same@example.com', sha(`same-${i}`), `ip-s${i}`);
+      expect(await fails(ask('SAME@example.com', sha('same-9'), 'ip-s9'))).toMatch(/rate_limited/);
+    });
+    it('only the server can make or confirm a request', async () => {
+      expect(await fails(as('anon', `select privacy_request_new('a@b.c', 'delete', 'h', 'ip')`))).toMatch(/permission denied/);
+      expect(await fails(as('customer', `select privacy_request_confirm('h')`))).toMatch(/permission denied/);
+    });
+  });
+
+  describe("the founders' Privacy requests page", () => {
+    it('shows carried-out requests to the founders only, never unconfirmed ones', async () => {
+      const seen = (await as('founder', `select status, email from privacy_requests`)).rows;
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((r) => r.status === 'open')).toBe(true);
+      expect((await as('cofounder', `select id from privacy_requests`)).rows.length).toBe(seen.length);
+      for (const who of ['employee', 'customer']) expect((await as(who, `select id from privacy_requests`)).rows).toEqual([]);
+      expect(await fails(as('anon', `select id from privacy_requests`))).toMatch(/permission denied/);
+    });
+    it('Done clears the stored email and is written to History', async () => {
+      const { id } = (await as('founder', `select id from privacy_requests where email = 'leaver@example.com'`)).rows[0];
+      expect(await fails(as('employee', `select privacy_request_done($1)`, [id]))).toMatch(/not_allowed/);
+      expect((await as('founder', `select privacy_request_done($1) ok`, [id])).rows[0].ok).toBe(true);
+      expect((await as('founder', `select privacy_request_done($1) ok`, [id])).rows[0].ok).toBe(false);
+      expect(await one(`select status, email, done_by from privacy_requests where id = $1`, [id])).toEqual({ status: 'done', email: null, done_by: ids.founder });
+      expect(await one(`select actor, action from audit_log where entity = 'privacy_requests' and entity_id = $1 and action = 'done'`, [id]))
+        .toEqual({ actor: ids.founder, action: 'done' });
+    });
   });
 });

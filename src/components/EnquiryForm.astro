@@ -2,6 +2,7 @@
 // Project enquiry (REQUIREMENTS §7–8). No login. Service choices come from the live catalog.
 import type { Category, Offering } from '../lib/db';
 import { site, waLink } from '../lib/site';
+import Consent from './Consent.astro';
 
 interface Props { categories: Category[]; offerings: Offering[]; selected?: string[] }
 const { categories, offerings, selected = [] } = Astro.props;
@@ -58,6 +59,7 @@ const wa = waLink();
     <div class="field"><label for="f-at">Preferred date and time (IST)</label><input id="f-at" name="preferred_at" type="datetime-local"><span class="help">We confirm the time with you personally.</span></div>
     <div class="field"><label for="f-win">Or a time window that suits you</label><input id="f-win" name="flexible_window" placeholder="e.g. weekday evenings" maxlength="200"></div>
     <div class="field field--full"><label for="f-ref">How did you hear about Protonics? <span class="req">(optional)</span></label><input id="f-ref" name="referral" maxlength="200"></div>
+    <Consent id="f-consent" />
     {site.turnstileSiteKey && <div class="field field--full"><div class="cf-turnstile" data-sitekey={site.turnstileSiteKey} data-theme="auto"></div></div>}
   </fieldset>
 
