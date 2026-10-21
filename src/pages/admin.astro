@@ -2,6 +2,7 @@
 // Private admin portal (REQUIREMENTS §3, §14). Not linked from the public site; every rule is enforced by the
 // database (row-level security), so this page only decides what to show.
 import '../styles/global.css';
+import jost from '../assets/fonts/jost-latin.woff2?url';
 import { site } from '../lib/site';
 Astro.response.headers.set('x-robots-tag', 'noindex');
 ---
@@ -14,9 +15,7 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   <title>Protonics Tech Labs admin</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
   <script is:inline>try { const t = localStorage.getItem('promote-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>

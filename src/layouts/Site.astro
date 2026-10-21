@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import jost from '../assets/fonts/jost-latin.woff2?url';
 import { site, waLink } from '../lib/site';
 
 interface Props { title?: string; description?: string; }
@@ -24,9 +25,7 @@ const wa = waLink('Hi Protonics, I would like to talk about a project.');
   <link rel="canonical" href={new URL(path, 'https://protonics.co.in')}>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
   <script is:inline>
     document.documentElement.classList.add('js');
     try { const t = localStorage.getItem('promote-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}

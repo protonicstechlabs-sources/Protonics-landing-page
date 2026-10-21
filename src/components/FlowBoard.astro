@@ -122,7 +122,7 @@
   .row-text { min-width: 0; }
   .row-msg, .row-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row-msg { font-weight: 500; }
-  .row-meta { font-size: var(--step-small); color: var(--band-muted); }
+  .row-meta { font-size: var(--step-small); color: var(--band-muted); color: color-mix(in srgb, var(--band-muted), var(--band-ink) 30%); }
   .status { font-size: var(--step-small); font-weight: 500; padding: 6px 10px; min-width: 92px; text-align: center; transition: background-color 400ms, color 400ms; }
   .status[data-s="new"] { background: var(--new); color: var(--new-ink); }
   .status[data-s="ok"] { background: var(--accent); color: var(--accent-ink); }
