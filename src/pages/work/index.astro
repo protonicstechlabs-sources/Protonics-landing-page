@@ -20,7 +20,7 @@ const posts = await work();
   </section>
   <section class="board section">
     <div class="tile cta span-12" data-reveal>
-      <h2>Have a project like these?</h2>
+      <h2>{posts.length ? 'Have a project like these?' : 'Have a project in mind?'}</h2>
       <a class="btn" href="/enquiry">Tell us about your project</a>
     </div>
   </section>

@@ -47,7 +47,7 @@ export const enquirySchema = z.object({
 export const reviewSchema = z.object({
   name: text(80).min(1, 'Please enter your name.'),
   email,
-  rating: z.coerce.number().int().min(1, 'Choose a star rating.').max(5),
+  rating: z.coerce.number({ message: 'Choose a star rating.' }).int().min(1, 'Choose a star rating.').max(5),
   body: text(2000).min(1, 'Please write a few words.'),
   work_post_id: z.string().uuid().optional().or(z.literal('')).default(''),
   offering_id: z.string().uuid().optional().or(z.literal('')).default(''),
@@ -60,9 +60,12 @@ export const privacyRequestSchema = z.object({
   kind: z.enum(['delete', 'withdraw'], { message: 'Choose what you want us to do.' }),
 });
 
+// A field left out of the request counts as empty, so it gets the same plain message as an empty one.
+const BLANK = { name: '', email: '', phone: '' };
+
 export function parseEnquiry(form: FormData) {
   const r = enquirySchema.safeParse({
-    ...Object.fromEntries(form),
+    ...BLANK, ...Object.fromEntries(form),
     offering_ids: form.getAll('offering_ids').map(String),
   });
   return r.success
@@ -71,7 +74,7 @@ export function parseEnquiry(form: FormData) {
 }
 
 export function parseReview(form: FormData) {
-  const r = reviewSchema.safeParse(Object.fromEntries(form));
+  const r = reviewSchema.safeParse({ ...BLANK, body: '', ...Object.fromEntries(form) });
   return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
 }
 

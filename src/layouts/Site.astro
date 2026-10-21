@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import jost from '../assets/fonts/jost-latin.woff2?url';
-import { site, WA_HELLO, waLink } from '../lib/site';
+import { orgSchema, site, WA_HELLO, waLink } from '../lib/site';
 
 interface Props { title?: string; description?: string; }
 const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.' } = Astro.props;
@@ -22,7 +22,12 @@ const wa = waLink(WA_HELLO);
   <meta name="description" content={description}>
   <meta property="og:title" content={pageTitle}>
   <meta property="og:description" content={description}>
-  <link rel="canonical" href={new URL(path, 'https://protonics.co.in')}>
+  <meta property="og:type" content="website">
+  <meta property="og:url" content={new URL(path, Astro.url.origin)}>
+  <meta property="og:site_name" content="Protonics Tech Labs">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href={new URL(path, Astro.url.origin)}>
+  {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(orgSchema(Astro.url.origin)).replace(/</g, '\\u003c')} />}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
   <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
@@ -35,7 +40,7 @@ const wa = waLink(WA_HELLO);
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="bar">
-    <a class="brand" href="/" aria-label="Protonics home">
+    <a class="brand" href="/">
       <span class="logo-slot" aria-hidden="true">P</span>Protonics
     </a>
     <nav class="nav" aria-label="Main">

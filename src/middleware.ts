@@ -1,5 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
+import { env } from 'cloudflare:workers';
 import { trackVisit } from './lib/db';
+import { securityHeaders } from './lib/server';
 
 // Website analytics (REQUIREMENTS §30): one "visit" event per public page view. No cookies; bots and admin pages
 // are skipped. Recording never delays or breaks the page.
@@ -7,6 +9,7 @@ const BOT = /bot|crawl|spider|slurp|preview|monitor|headless|curl|wget|python|ht
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const res = await next();
+  for (const [k, v] of Object.entries(securityHeaders(env.SUPABASE_URL || ''))) res.headers.set(k, v);
   const path = ctx.url.pathname;
   const ua = ctx.request.headers.get('user-agent') ?? '';
   if (ctx.request.method === 'GET' && res.status === 200 && ua && !BOT.test(ua)

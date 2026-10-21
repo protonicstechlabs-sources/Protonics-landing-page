@@ -40,6 +40,9 @@ describe('review form', () => {
   it('accepts name, email, 1-5 stars and feedback', () => {
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great', consent: 'on' })).ok).toBe(true);
   });
+  it('an unpicked rating asks for stars in plain words', () => {
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', body: 'x', consent: 'on' })).errors.rating).toBe('Choose a star rating.');
+  });
   it('rejects ratings outside 1-5', () => {
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '6', body: 'x' })).errors.rating).toBeTruthy();
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '0', body: 'x' })).errors.rating).toBeTruthy();
@@ -82,5 +85,55 @@ describe('contact details (D76)', () => {
     expect(site.phone).toBe('+91 91502 04390');
     expect(site.email).toBe('protonics.support@gmail.com');
     expect(waLink(WA_HELLO)).toBe(`https://wa.me/919150204390?text=${encodeURIComponent('Hi Protonics, I’d like to talk about a project.')}`);
+  });
+});
+
+describe('search engines (audit 22 Oct)', () => {
+  it('Organization structured data uses the one contact setting', async () => {
+    const { orgSchema } = await import('../src/lib/site');
+    expect(orgSchema('https://example.test')).toMatchObject({
+      '@type': 'Organization', name: 'Protonics Tech Labs', url: 'https://example.test/',
+      email: 'protonics.support@gmail.com', telephone: '+91 91502 04390',
+      address: { addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
+    });
+  });
+});
+
+describe('security headers (audit 22 Oct)', () => {
+  it('lock framing, sniffing and referrers, and only allow this site, Supabase and Turnstile', async () => {
+    const { securityHeaders } = await import('../src/lib/server');
+    const h = securityHeaders('https://db.test');
+    expect(h['Strict-Transport-Security']).toBe('max-age=31536000');
+    expect(h['X-Content-Type-Options']).toBe('nosniff');
+    expect(h['X-Frame-Options']).toBe('SAMEORIGIN');
+    expect(h['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    const csp = Object.fromEntries(h['Content-Security-Policy'].split('; ').map((d) => [d.split(' ')[0], d.split(' ').slice(1)]));
+    expect(csp['connect-src']).toEqual(["'self'", 'https://db.test']);
+    expect(csp['script-src']).toContain('https://challenges.cloudflare.com');
+    expect(csp['frame-src']).toEqual(['https://challenges.cloudflare.com']);
+    expect(csp['frame-ancestors']).toEqual(["'self'"]);
+    expect(csp['object-src']).toEqual(["'none'"]);
+    expect(csp['form-action']).toEqual(["'self'"]);
+  });
+});
+
+describe('sitemap and robots (audit 22 Oct)', () => {
+  it('lists public pages, live services, products and work, on the serving address', async () => {
+    const { sitemapXml, robotsTxt } = await import('../src/lib/site');
+    const xml = sitemapXml('https://example.test', ['/', '/services/seo', '/work/a&b']);
+    expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);
+    expect(xml).toContain('<url><loc>https://example.test/services/seo</loc></url>');
+    expect(xml).toContain('<loc>https://example.test/work/a&amp;b</loc>');
+    expect(robotsTxt('https://example.test')).toBe('User-agent: *\nDisallow: /api/\nDisallow: /account\n\nSitemap: https://example.test/sitemap.xml\n');
+  });
+});
+
+describe('missing fields (audit 22 Oct)', () => {
+  it('a request with fields left out gets the same plain messages, never raw validator text', () => {
+    const enq = parseEnquiry(fd({ consent: 'on' })).errors;
+    const rev = parseReview(fd({ consent: 'on' })).errors;
+    expect(enq).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', phone: 'Enter a phone number with 7 to 20 digits.' });
+    expect(rev).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', body: 'Please write a few words.' });
+    expect(JSON.stringify([enq, rev])).not.toMatch(/Invalid input/);
   });
 });
