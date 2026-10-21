@@ -1,8 +1,8 @@
 # Copy to .dev.vars for local development. Never commit .dev.vars.
-# Cloudflare's published Turnstile TEST keys (always pass); replace with real keys in production.
-TURNSTILE_SITE_KEY=1x00000000000000000000AA
-TURNSTILE_SECRET=1x0000000000000000000000000000000AA
-IP_HASH_SALT=change-me-to-a-long-random-string
+# Names only, never values. For local work, use Cloudflare's published Turnstile test keys (developers.cloudflare.com/turnstile/troubleshooting/testing).
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET=
+IP_HASH_SALT=
 # From Supabase > Project settings > API
 SUPABASE_URL=
 SUPABASE_ANON_KEY=
