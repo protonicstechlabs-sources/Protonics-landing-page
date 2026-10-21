@@ -30,6 +30,7 @@ const wa = waLink(WA_HELLO);
   {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(orgSchema(Astro.url.origin)).replace(/</g, '\\u003c')} />}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
+  {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
   <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
   <script is:inline>
     document.documentElement.classList.add('js');
