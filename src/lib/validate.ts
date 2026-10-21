@@ -78,6 +78,12 @@ export function parseReview(form: FormData) {
   return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
 }
 
+// /forgot-password (DECISIONS D83).
+export function parseForgot(form: FormData) {
+  const r = z.object({ email }).safeParse({ email: '', ...Object.fromEntries(form) });
+  return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
+}
+
 export function parsePrivacyRequest(form: FormData) {
   const r = privacyRequestSchema.safeParse(Object.fromEntries(form));
   return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };

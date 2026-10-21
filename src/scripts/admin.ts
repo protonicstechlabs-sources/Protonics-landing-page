@@ -148,6 +148,7 @@ function boot() {
     msg('That took longer than 10 minutes. Please start again.');
   });
   q('[data-restart]').addEventListener('click', () => view('password'));
+  if (new URLSearchParams(location.search).has('reset')) { view('password'); msg('Your password is changed. Please sign in with the new one.'); }
   q('[data-logout]').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); });
   start();
 }

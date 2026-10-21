@@ -1,0 +1,8 @@
+# Security headers for static files (scripts, fonts, images), which Cloudflare serves without running the
+# site's middleware. Pages and API answers get the full set, including the content security policy, from
+# src/middleware.ts (securityHeaders in src/lib/server.ts).
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin

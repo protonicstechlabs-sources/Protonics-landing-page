@@ -51,6 +51,10 @@ export const clientIp = (req: Request) => req.headers.get('cf-connecting-ip') ??
 export const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
+// A form post, or null when the body isn't form data (scripts, broken clients): those get a plain 400, not a 500.
+export const readForm = (request: Request) => request.formData().catch(() => null);
+export const NOT_A_FORM = () => json({ error: 'Please send the form again.' }, 400);
+
 // App emails go through Resend (REQUIREMENTS §34). Returns false when email isn't set up yet.
 // Customer emails reply to the support address and name it at the end (DECISIONS D76); staff alerts don't.
 export async function sendEmail(to: string | string[], subject: string, text: string, customer = false) {
