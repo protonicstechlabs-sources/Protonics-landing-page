@@ -144,8 +144,11 @@ const wa = waLink(WA_HELLO);
       const key = Object.keys(localStorage).find((k) => /^sb-.*-auth-token$/.test(k));
       const user = key && JSON.parse(localStorage.getItem(key)!).user;
       if (user) {
-        const name = user.user_metadata?.name || user.user_metadata?.full_name || user.email;
-        document.querySelectorAll<HTMLAnchorElement>('[data-account]').forEach((a) => { a.textContent = name; a.href = '/account'; });
+        // A first name fits the button; an email was cut off with "…", so it moves to the tooltip.
+        const first = String(user.user_metadata?.name || user.user_metadata?.full_name || '').trim().split(/\s+/)[0];
+        document.querySelectorAll<HTMLAnchorElement>('[data-account]').forEach((a) => {
+          a.textContent = first || 'Your account'; a.title = user.email ?? ''; a.href = '/account';
+        });
       }
     } catch {}
 

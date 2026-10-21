@@ -67,9 +67,13 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
             {v.text && <p data-reveal style="--i:1">{v.text}</p>}
           </div>
           <div class="board">
-            {svcCats.map((c, i) => (
-              <a class={`tile go-tile svc ${shapes[i] ?? 'svc--d'}`} href={c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
-                <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
+            {svcCats.map((c, i) => {
+              // Nothing live in this group yet ("Coming soon"): a plain tile, not a link with an arrow.
+              const soon = c.kind === 'product' && itemsOf(c.id).length === 0;
+              const Tile = soon ? 'div' : 'a';
+              return (
+              <Tile class={`tile go-tile svc ${shapes[i] ?? 'svc--d'}${soon ? ' soon' : ''}`} href={soon ? undefined : c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
+                {!soon && <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>}
                 <h3>{c.name}</h3>
                 {c.summary && <p>{c.summary}</p>}
                 {i === 0 && (
@@ -81,8 +85,8 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
                 )}
                 {itemsOf(c.id).length > 0 ? <ul class="inline-list">{itemsOf(c.id).map((o) => <li>{o.name}</li>)}</ul>
                   : c.kind === 'product' && <p class="inline-list">Coming soon</p>}
-              </a>
-            ))}
+              </Tile>
+            ); })}
             <div class="tile svc svc--more" data-reveal style="--i:4">
               <h3>Need something not listed?</h3>
               <a class="btn btn--light" href={enquiryHref}>Ask us</a>
@@ -234,6 +238,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
 
   .svc--a { grid-column: span 7; grid-row: span 2; min-height: 520px; background: var(--field); color: var(--field-ink); }
   .svc--a:hover { background: var(--field); }
+  .soon:hover { background: var(--surface); }
   .svc--b, .svc--c { grid-column: span 5; }
   .svc--d { grid-column: span 8; }
   .svc--more { grid-column: span 4; background: var(--band); color: var(--band-ink); display: flex; flex-direction: column; justify-content: space-between; gap: 16px; min-height: 240px; }
@@ -291,7 +296,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
   .enq-intro { display: flex; flex-direction: column; gap: 20px; }
   .enq-intro h2 { font-size: var(--step-head); }
   .enq-intro ul { display: grid; gap: 10px; }
-  .enq-intro li { padding: 14px 16px; background: var(--surface); }
+  .enq-intro li { padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); }
 
   @media (max-width: 900px) {
     .hero-head { min-height: auto; }
