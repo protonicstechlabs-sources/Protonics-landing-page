@@ -71,3 +71,27 @@ export const dbMessage = (msg = '') =>
   : msg.includes('consent_required') ? 'Please tick to agree to the Privacy Policy.'
   : msg.includes('unknown_offering') ? 'One of the chosen services is no longer available. Please refresh and try again.'
   : 'Something went wrong on our side. Please try again, or message us on WhatsApp.';
+
+// Security headers on every page and API answer (audit 22 Oct 2026). The policy allows this site, Supabase
+// (data and sign-in) and Cloudflare Turnstile; images may be any https address staff enter in /admin.
+// Inline scripts and styles stay allowed: Astro inlines small ones, and the theme is set before first paint.
+export const securityHeaders = (supabaseUrl: string): Record<string, string> => ({
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "font-src 'self'",
+    `connect-src 'self'${supabaseUrl ? ` ${new URL(supabaseUrl).origin}` : ''}`,
+    'frame-src https://challenges.cloudflare.com',
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; '),
+  'Strict-Transport-Security': 'max-age=31536000',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+});
