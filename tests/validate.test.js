@@ -98,3 +98,32 @@ describe('search engines (audit 22 Oct)', () => {
     });
   });
 });
+
+describe('security headers (audit 22 Oct)', () => {
+  it('lock framing, sniffing and referrers, and only allow this site, Supabase and Turnstile', async () => {
+    const { securityHeaders } = await import('../src/lib/server');
+    const h = securityHeaders('https://db.test');
+    expect(h['Strict-Transport-Security']).toBe('max-age=31536000');
+    expect(h['X-Content-Type-Options']).toBe('nosniff');
+    expect(h['X-Frame-Options']).toBe('SAMEORIGIN');
+    expect(h['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    const csp = Object.fromEntries(h['Content-Security-Policy'].split('; ').map((d) => [d.split(' ')[0], d.split(' ').slice(1)]));
+    expect(csp['connect-src']).toEqual(["'self'", 'https://db.test']);
+    expect(csp['script-src']).toContain('https://challenges.cloudflare.com');
+    expect(csp['frame-src']).toEqual(['https://challenges.cloudflare.com']);
+    expect(csp['frame-ancestors']).toEqual(["'self'"]);
+    expect(csp['object-src']).toEqual(["'none'"]);
+    expect(csp['form-action']).toEqual(["'self'"]);
+  });
+});
+
+describe('sitemap and robots (audit 22 Oct)', () => {
+  it('lists public pages, live services, products and work, on the serving address', async () => {
+    const { sitemapXml, robotsTxt } = await import('../src/lib/site');
+    const xml = sitemapXml('https://example.test', ['/', '/services/seo', '/work/a&b']);
+    expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);
+    expect(xml).toContain('<url><loc>https://example.test/services/seo</loc></url>');
+    expect(xml).toContain('<loc>https://example.test/work/a&amp;b</loc>');
+    expect(robotsTxt('https://example.test')).toBe('User-agent: *\nDisallow: /api/\nDisallow: /account\n\nSitemap: https://example.test/sitemap.xml\n');
+  });
+});

@@ -34,3 +34,12 @@ export const orgSchema = (origin: string) => ({
   address: { '@type': 'PostalAddress', addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
   areaServed: 'IN',
 });
+
+// Search engines: the sitemap and robots.txt name whichever address serves the site (workers.dev now, the
+// domain later). /admin is left out on purpose: it sends noindex, and robots.txt is public.
+const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+export const sitemapXml = (origin: string, paths: string[]) =>
+  '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+  + paths.map((p) => `<url><loc>${xmlEsc(new URL(p, origin).href)}</loc></url>`).join('\n') + '\n</urlset>\n';
+export const robotsTxt = (origin: string) =>
+  `User-agent: *\nDisallow: /api/\nDisallow: /account\n\nSitemap: ${new URL('/sitemap.xml', origin).href}\n`;
