@@ -40,6 +40,9 @@ describe('review form', () => {
   it('accepts name, email, 1-5 stars and feedback', () => {
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '5', body: 'Great', consent: 'on' })).ok).toBe(true);
   });
+  it('an unpicked rating asks for stars in plain words', () => {
+    expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', body: 'x', consent: 'on' })).errors.rating).toBe('Choose a star rating.');
+  });
   it('rejects ratings outside 1-5', () => {
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '6', body: 'x' })).errors.rating).toBeTruthy();
     expect(parseReview(fd({ name: 'Asha', email: 'a@b.in', rating: '0', body: 'x' })).errors.rating).toBeTruthy();

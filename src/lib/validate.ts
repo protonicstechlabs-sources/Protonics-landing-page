@@ -47,7 +47,7 @@ export const enquirySchema = z.object({
 export const reviewSchema = z.object({
   name: text(80).min(1, 'Please enter your name.'),
   email,
-  rating: z.coerce.number().int().min(1, 'Choose a star rating.').max(5),
+  rating: z.coerce.number({ message: 'Choose a star rating.' }).int().min(1, 'Choose a star rating.').max(5),
   body: text(2000).min(1, 'Please write a few words.'),
   work_post_id: z.string().uuid().optional().or(z.literal('')).default(''),
   offering_id: z.string().uuid().optional().or(z.literal('')).default(''),
