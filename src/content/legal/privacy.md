@@ -89,7 +89,7 @@ We keep personal data only as long as we need it for the purpose it was collecte
 | Waitlist records | Until the product is released and you have been told, or until you leave the waitlist |
 | Reviews | While the review is published, or until you ask us to remove it |
 | Client, project, invoice and payment records | 8 years, or longer if tax and accounting law requires it |
-| Security records (sign-in attempts, hashed IP addresses) | At least one year, as Indian law requires, then deleted |
+| Security records (sign-in attempts, hashed IP addresses) | At least 180 days, as Indian law requires, then deleted |
 
 Where the law requires it, we will tell you at least 48 hours before we erase your data, so that you can sign in or contact us if you want to keep using our services.
 

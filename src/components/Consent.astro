@@ -1,12 +1,14 @@
 ---
-// "I agree to the Privacy Policy", unticked by default (DECISIONS D70). The server refuses the form without it.
-interface Props { id: string; name?: string }
-const { id, name = 'consent' } = Astro.props;
+// "I agree to the Privacy Policy" (DECISIONS D70), or with adult, "I am 18 or older" (Terms §3, D79). Unticked by
+// default; the server refuses the form without it.
+interface Props { id: string; name?: string; adult?: boolean }
+const { id, adult = false, name = adult ? 'adult' : 'consent' } = Astro.props;
 ---
 <div class="field field--full">
   <label class="consent" for={id}>
     <input id={id} type="checkbox" name={name} required>
-    <span>I agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy<span class="sr-only"> (opens in a new tab)</span></a></span>
+    {adult ? <span>I am 18 or older</span>
+      : <span>I agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy<span class="sr-only"> (opens in a new tab)</span></a></span>}
   </label>
 </div>
 

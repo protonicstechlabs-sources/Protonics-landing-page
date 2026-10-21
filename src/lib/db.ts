@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { env } from 'cloudflare:workers';
 import seed from '../../supabase/seed.json';
 import { DEFAULT_SECTIONS, validate, type Section } from './sections';
-import { clientIp, visitorId } from './server';
+import { clientIp, ipHash, visitorId } from './server';
 
 export type Category = { id: string; kind: string; slug: string; name: string; summary: string | null; sort: number };
 export type Offering = {
@@ -62,6 +62,18 @@ export function trackVisit(locals: App.Locals, path: string, request: Request) {
   if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return;
   const p = visitorId(clientIp(request), request.headers.get('user-agent') ?? '')
     .then((visitor) => serverDb().from('events').insert({ kind: 'visit', path: path.slice(0, 200), visitor }))
+    .then(() => {}, () => {});
+  locals.cfContext?.waitUntil(p);
+}
+
+// Security log (DECISIONS D80): every request to the site's API, with a hashed IP, kept 180 days. Never blocks the answer.
+export function logSecurity(locals: App.Locals, request: Request, path: string, status: number) {
+  if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const p = ipHash(clientIp(request))
+    .then((ip_hash) => serverDb().from('security_log').insert({
+      method: request.method.slice(0, 10), path: path.slice(0, 200), status, ip_hash,
+      user_agent: (request.headers.get('user-agent') ?? '').slice(0, 300) || null,
+    }))
     .then(() => {}, () => {});
   locals.cfContext?.waitUntil(p);
 }
