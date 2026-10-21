@@ -40,9 +40,9 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           </form>
 
           <form data-view="otp" data-form="otp" novalidate hidden>
-            <p>We’ve emailed a code to <strong data-email></strong>. Enter it below to finish logging in. You’ll get a new code each time you log in.</p>
+            <p>We’ve emailed a link to <strong data-email></strong>. Open it within 10 minutes to finish. If the email shows a code instead, enter it below.</p>
             <div class="field"><label for="o-code">Code from the email</label><input id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
-            <div class="row"><button class="btn" type="submit">Verify</button><button class="btn btn--quiet" type="button" data-resend>Send a new code</button></div>
+            <div class="row"><button class="btn" type="submit">Verify</button><button class="btn btn--quiet" type="button" data-resend>Send a new email</button></div>
           </form>
 
           <div data-view="out" hidden>
@@ -56,10 +56,17 @@ const next = safeNext(Astro.url.searchParams.get('next'));
 </Site>
 
 <script>
-  import { sb } from '../scripts/auth';
+  import { arrived, sb } from '../scripts/auth';
   const root = document.querySelector<HTMLElement>('.auth');
   if (root && sb) {
-    const next = root.dataset.next || '/';
+    // Supabase's default email has a sign-in link, not a code (DECISIONS D67). The link comes back to /login; where the
+    // visitor was heading is kept in this browser meanwhile, so the link itself stays a plain /login address.
+    const NEXT_KEY = 'protonics-login-next';
+    const linkBack = /access_token=/.test(arrived), linkFailed = /error_code=|error=/.test(arrived), fromSignup = /type=signup/.test(arrived);
+    const remembered = (() => { try { return localStorage.getItem(NEXT_KEY); } catch { return null; } })();
+    const next = (linkBack && remembered?.startsWith('/') && !remembered.startsWith('//') ? remembered : root.dataset.next) || '/';
+    const remember = () => { try { localStorage.setItem(NEXT_KEY, next); } catch {} };
+    const back = { emailRedirectTo: `${location.origin}/login` };
     const msg = root.querySelector<HTMLElement>('[data-msg]')!;
     let email = '';
     let mode: 'login' | 'signup' = 'login';
@@ -85,12 +92,14 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     if (new URLSearchParams(location.search).has('logout')) {
       sb.auth.signOut().then(() => view('out'));
     } else {
-      // Back from Google, or already fully signed in: return to where the visitor came from.
-      // A half-finished login (password but no code) is cleared so it can't look like a real one.
+      // Back from Google, from the emailed link, or already fully signed in: return to where the visitor came from.
+      // A half-finished login (password but no code or link) is cleared so it can't look like a real one.
       sb.auth.getSession().then(async ({ data }) => {
-        if (!data.session) return;
-        if (await verified()) done();
-        else await sb.auth.signOut({ scope: 'local' });
+        if (!data.session) return linkFailed && fail('That link has expired or was already used. Please log in again to get a new one.');
+        if (await verified()) return done();
+        if (linkBack && (await sb.rpc('finish_login')).data) return done();
+        await sb.auth.signOut({ scope: 'local' });
+        if (linkBack) fail(fromSignup ? 'Your email is verified. Please log in.' : 'That link took longer than 10 minutes, or a newer one was sent. Please log in again.');
       });
     }
 
@@ -101,7 +110,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     });
 
     // Every email login is password, then a code we email (DECISIONS D7). The database only accepts the pair.
-    const sendLoginCode = () => sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    const sendLoginCode = () => { remember(); return sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, ...back } }); };
+    const resendSignup = () => { remember(); return sb.auth.resend({ type: 'signup', email, options: back }); };
 
     root.querySelectorAll<HTMLFormElement>('[data-form]').forEach((form) => form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -113,7 +123,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           email = f.email.trim();
           const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
           if (error?.message.toLowerCase().includes('not confirmed')) {
-            await sb.auth.resend({ type: 'signup', email });
+            await resendSignup();
             return askCode('signup');
           }
           if (error) return fail('That email and password don’t match. Please try again.');
@@ -124,7 +134,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
         }
         if (form.dataset.form === 'signup') {
           email = f.email.trim();
-          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name } } });
+          remember();
+          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name }, ...back } });
           if (error) return fail(error.message);
           return askCode('signup');
         }
@@ -139,8 +150,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       });
     }));
     root.querySelector('[data-resend]')!.addEventListener('click', async () => {
-      const { error } = mode === 'signup' ? await sb.auth.resend({ type: 'signup', email }) : await sendLoginCode();
-      fail(error ? 'Please wait a minute before asking for another code.' : 'A new code is on its way.');
+      const { error } = mode === 'signup' ? await resendSignup() : await sendLoginCode();
+      fail(error ? 'Please wait a minute before asking for another email.' : 'A new email is on its way.');
     });
   }
 </script>

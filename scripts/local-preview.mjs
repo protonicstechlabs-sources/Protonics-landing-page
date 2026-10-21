@@ -337,7 +337,7 @@ async function auth(req, claims, path, params, body) {
       u = (await db.query(`insert into auth.users (email, password_hash, user_metadata) values ($1, $2, $3) returning *`,
         [email, hash(body.password), JSON.stringify(body.data ?? {})])).rows[0];
     }
-    if (!u.email_confirmed_at) issueCode(email, 'signup');
+    if (!u.email_confirmed_at) issueCode(email, 'signup', params.get('redirect_to'));
     return { status: 200, body: publicUser(u) };
   }
   if (route === 'POST token' && params.get('grant_type') === 'password') {
@@ -360,7 +360,7 @@ async function auth(req, claims, path, params, body) {
     codes.delete(hit[0]);
     const u = (await db.query(`update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where email = $1 returning *`, [hit[0]])).rows[0];
     const s = session(u, [{ method: 'otp', timestamp: now() }]);
-    return { status: 303, headers: { location: `${back}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=3600&refresh_token=${s.refresh_token}&token_type=bearer&type=magiclink` } };
+    return { status: 303, headers: { location: `${back}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=3600&refresh_token=${s.refresh_token}&token_type=bearer&type=${hit[1].type === 'signup' ? 'signup' : 'magiclink'}` } };
   }
   if (route === 'POST otp') {
     if (!(await userBy('email', email))) throw authFail(422, 'otp_disabled', 'Signups not allowed for otp');
@@ -379,7 +379,7 @@ async function auth(req, claims, path, params, body) {
   }
   if (route === 'POST resend') {
     const u = await userBy('email', email);
-    if (u && !u.email_confirmed_at) issueCode(email, 'signup');
+    if (u && !u.email_confirmed_at) issueCode(email, 'signup', params.get('redirect_to'));
     return { status: 200, body: {} };
   }
   if (path === 'user' && (req.method === 'GET' || req.method === 'PUT')) {
