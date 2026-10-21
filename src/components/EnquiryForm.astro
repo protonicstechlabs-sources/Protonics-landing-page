@@ -96,6 +96,7 @@ const wa = waLink();
     if (focus) steps[i].querySelector<HTMLElement>('input, textarea')?.focus();
   };
   show(0, false);
+  form.classList.add('ready');
   next.addEventListener('click', () => {
     const bad = [...steps[at].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.checkValidity());
     if (bad) return bad.reportValidity();
@@ -135,4 +136,6 @@ const wa = waLink();
   .form-nav [data-back] { margin-right: auto; }
   .js .form-nav [type="submit"][hidden], .form-nav [hidden] { display: none; }
   html:not(.js) .form-nav [data-next], html:not(.js) .form-nav [data-back] { display: none; }
+  /* With JavaScript, show only step 1 from the first paint, so the page doesn't jump when the script starts. */
+  .js form.enq:not(.ready) [data-step] ~ [data-step], .js form.enq:not(.ready) .form-nav [type="submit"] { display: none; }
 </style>
