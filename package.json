@@ -11,14 +11,14 @@
     "local": "node scripts/local-preview.mjs"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.0",
+    "@astrojs/cloudflare": "^14.4.2",
     "@supabase/supabase-js": "^2.118.0",
-    "astro": "^7.4.0"
+    "astro": "^7.4.2"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.10",
+    "@electric-sql/pglite": "^0.5.11",
     "vitest": "^5.0.5",
-    "wrangler": "^4.151.0"
+    "wrangler": "^4.151.3"
   },
   "engines": {
     "node": ">=22.22.0"
