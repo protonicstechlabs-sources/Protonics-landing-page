@@ -20,3 +20,17 @@ export const site = {
 export const WA_HELLO = 'Hi Protonics, I’d like to talk about a project.';
 export const waLink = (text = '') =>
   site.whatsapp ? `https://wa.me/${site.whatsapp}${text ? `?text=${encodeURIComponent(text)}` : ''}` : '';
+
+// Search engines: who we are, from the same contact setting (audit 22 Oct 2026). Chennai is stated in the
+// published Privacy Policy; the street address is given on request, so it isn't listed.
+export const orgSchema = (origin: string) => ({
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: site.name,
+  url: new URL('/', origin).href,
+  slogan: site.tagline,
+  email: site.email,
+  telephone: site.phone,
+  address: { '@type': 'PostalAddress', addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
+  areaServed: 'IN',
+});

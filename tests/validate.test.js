@@ -87,3 +87,14 @@ describe('contact details (D76)', () => {
     expect(waLink(WA_HELLO)).toBe(`https://wa.me/919150204390?text=${encodeURIComponent('Hi Protonics, I’d like to talk about a project.')}`);
   });
 });
+
+describe('search engines (audit 22 Oct)', () => {
+  it('Organization structured data uses the one contact setting', async () => {
+    const { orgSchema } = await import('../src/lib/site');
+    expect(orgSchema('https://example.test')).toMatchObject({
+      '@type': 'Organization', name: 'Protonics Tech Labs', url: 'https://example.test/',
+      email: 'protonics.support@gmail.com', telephone: '+91 91502 04390',
+      address: { addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
+    });
+  });
+});
