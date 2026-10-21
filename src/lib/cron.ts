@@ -24,6 +24,14 @@ export async function dailyBilling(today?: string) {
   return data;
 }
 
+// The daily retention clean-up (Privacy Policy §6, DECISIONS D78). Only reports, until retention_live is switched on.
+export async function dailyRetention() {
+  if (!configured) return null;
+  const data = await rpc<Record<string, number | boolean>>('retention_tick');
+  console.log('retention_tick', JSON.stringify(data));
+  return data;
+}
+
 // Sends the next batch from the email queue. The database decides what may go now: oldest first, at most 80 a
 // day, and only the founder's own address until customer emails are switched on in /admin.
 // Each email uses two requests (Resend + result), so a batch stays under Cloudflare's 50-request limit.
@@ -70,7 +78,7 @@ export async function queueJobs() {
 }
 
 export function runCron(cron: string) {
-  if (cron === CRONS.billing) return dailyBilling();
+  if (cron === CRONS.billing) return dailyBilling().then(dailyRetention);
   if (cron === CRONS.report) return dailyReports().then(() => sendQueue(10));
   return queueJobs();
 }

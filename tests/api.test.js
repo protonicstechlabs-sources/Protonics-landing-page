@@ -142,10 +142,12 @@ describe('email queue and scheduled jobs', () => {
       if (url.includes('/rpc/release_waitlists')) return reply(0);
       if (url.includes('/rpc/next_emails')) return reply([]);
       if (url.includes('/rpc/billing_tick')) return reply({ dues_created: 0 });
+      if (url.includes('/rpc/retention_tick')) return reply({ live: false, enquiries_deleted: 0 });
       throw new Error(`unexpected fetch ${url}`);
     });
     await runCron(CRONS.queue);
     await runCron(CRONS.billing);
-    expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick']);
+    expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick', 'retention_tick']); // 06:00: billing, then retention
+    expect(calls.find((c) => c.url.includes('retention_tick')).body).toEqual({}); // live or dry run is the database's setting
   });
 });

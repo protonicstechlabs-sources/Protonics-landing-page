@@ -18,7 +18,7 @@ let db;
 const SUPABASE_STUB = `
   create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
   create schema auth;
-  create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, created_at timestamptz not null default now() - interval '1 day');
+  create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, last_sign_in_at timestamptz, created_at timestamptz not null default now() - interval '1 day');
   create function auth.jwt() returns jsonb language sql stable as
     $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt() ->> 'sub')::uuid $$;
@@ -884,5 +884,81 @@ describe('privacy consent and data rights (D68–D74)', () => {
       expect(await one(`select actor, action from audit_log where entity = 'privacy_requests' and entity_id = $1 and action = 'done'`, [id]))
         .toEqual({ actor: ids.founder, action: 'done' });
     });
+  });
+});
+
+describe('retention clean-up (Privacy Policy §6, D78)', () => {
+  const Q = (sql, params) => db.query(sql, params);
+  const tick = (live) => as('service', `select retention_tick(${live === undefined ? '' : live}) r`).then((x) => x.rows[0].r);
+  const has = async (table, col, val) => (await Q(`select count(*)::int n from ${table} where ${col} = $1`, [val])).rows[0].n > 0;
+  const counts = () => Q(`select (select count(*) from enquiries) e, (select count(*) from waitlist) w, (select count(*) from auth.users) u, (select count(*) from email_queue) q`).then((x) => x.rows[0]);
+  const OLD = 'e0000000-0000-0000-0000-0000000000e1', TALKED = 'e0000000-0000-0000-0000-0000000000e2', CLIENT = 'e0000000-0000-0000-0000-0000000000e3';
+  const IDLE = '00000000-0000-0000-0000-0000000000c1', BACK = '00000000-0000-0000-0000-0000000000c2', CAM = '10000000-0000-0000-0000-000000000004';
+  beforeAll(() => db.exec(`
+    insert into enquiries (id, name, email, phone, meeting_type, flexible_window, created_at) values
+      ('${OLD}', 'Old', 'old@example.com', '+91 90000 00001', 'call', 'any', now() - interval '13 months'),
+      ('${TALKED}', 'Talked', 'talked@example.com', '+91 90000 00002', 'call', 'any', now() - interval '13 months'),
+      ('${CLIENT}', 'Client', 'client@example.com', '+91 90000 00003', 'call', 'any', now() - interval '13 months');
+    insert into audit_log (action, entity, entity_id, detail, at) values
+      ('update', 'enquiries', '${TALKED}', '{"status": "contacted"}', now() - interval '2 months'),
+      ('update', 'enquiries', '${OLD}', '{"status": "closed", "name": "Old"}', now() - interval '13 months');
+    insert into customers (name, email, enquiry_id, created_at) values ('Client', 'client@example.com', '${CLIENT}', now() - interval '9 years');
+    insert into auth.users (id, email, last_sign_in_at, created_at) values
+      ('${IDLE}', 'idle@example.com', now() - interval '3 years 1 day', now() - interval '4 years'),
+      ('${BACK}', 'back@example.com', now() - interval '3 years 1 day', now() - interval '4 years');
+    update auth.users set last_sign_in_at = now() - interval '5 years' where id = '${ids.founder}';
+    insert into waitlist (user_id, offering_id) values ('${IDLE}', '${CAM}');
+  `));
+
+  it('is a dry run by default: it reports and deletes nothing', async () => {
+    const before = await counts();
+    expect(await tick()).toMatchObject({ live: false, enquiries_deleted: 1, accounts_inactive_3_years: 2, account_notices_sent: 2,
+      accounts_deleted: 0, client_records_past_8_years_kept: 1 });
+    expect(await counts()).toEqual(before);
+    expect((await Q(`select count(*)::int n from audit_log where entity = 'retention'`)).rows[0].n).toBe(0);
+  });
+  it('live: deletes enquiries 12 months after the last contact, unless they became client work', async () => {
+    await tick(true);
+    expect(await has('enquiries', 'id', OLD)).toBe(false);
+    expect(await has('enquiries', 'id', TALKED)).toBe(true); // contacted 2 months ago
+    expect(await has('enquiries', 'id', CLIENT)).toBe(true); // became a customer
+    expect((await Q(`select detail from audit_log where entity_id = $1`, [OLD])).rows.every((x) => x.detail === null)).toBe(true);
+  });
+  it('deletes waitlist records once the person has been told of the release, and keeps client records', async () => {
+    expect((await Q(`select count(*)::int n from waitlist where notified_at is not null`)).rows[0].n).toBe(0);
+    expect(await has('waitlist', 'user_id', IDLE)).toBe(true); // not released yet
+    expect(await has('customers', 'enquiry_id', CLIENT)).toBe(true); // 9 years old: counted, never deleted here
+  });
+  it('inactive accounts get a notice first, never staff, and nothing is deleted while it is unsent', async () => {
+    expect((await Q(`select to_email, kind from email_queue where subject = 'Your Protonics account will be deleted' order by to_email`)).rows)
+      .toEqual([{ to_email: 'back@example.com', kind: 'privacy' }, { to_email: 'idle@example.com', kind: 'privacy' }]);
+    expect(await tick(true)).toMatchObject({ account_notices_sent: 0, accounts_deleted: 0 });
+    expect(await has('auth.users', 'id', IDLE)).toBe(true);
+  });
+  it('an account is deleted only 48 hours after its notice was sent, unless the person signs in again', async () => {
+    await Q(`update email_queue set status = 'sent', sent_at = now() - interval '47 hours' where subject = 'Your Protonics account will be deleted'`);
+    expect(await tick(true)).toMatchObject({ accounts_deleted: 0 });
+    await Q(`update email_queue set sent_at = now() - interval '49 hours' where subject = 'Your Protonics account will be deleted'`);
+    await Q(`update auth.users set last_sign_in_at = now() where id = $1`, [BACK]);
+    expect(await tick(true)).toMatchObject({ accounts_deleted: 1 });
+    expect(await has('auth.users', 'id', IDLE)).toBe(false);
+    expect(await has('waitlist', 'user_id', IDLE)).toBe(false);
+    expect(await has('auth.users', 'id', BACK)).toBe(true);
+    expect(await has('retention_notices', 'user_id', BACK)).toBe(false);
+    expect(await has('auth.users', 'id', ids.founder)).toBe(true);
+  });
+  it('a notice that expired unsent is sent again', async () => {
+    await Q(`update auth.users set last_sign_in_at = now() - interval '3 years 1 day' where id = $1`, [BACK]);
+    await tick(true);
+    await Q(`update email_queue set status = 'expired' where to_email = 'back@example.com' and subject like 'Your Protonics account%' and status = 'queued'`);
+    expect(await tick(true)).toMatchObject({ account_notices_sent: 1, accounts_deleted: 0 });
+    expect((await Q(`select status from email_queue where to_email = 'back@example.com' and subject like 'Your Protonics account%' order by id`)).rows
+      .map((x) => x.status)).toEqual(['sent', 'expired', 'queued']);
+  });
+  it('History gets counts only, and only the server can run it', async () => {
+    const h = (await Q(`select detail from audit_log where entity = 'retention' order by id`)).rows;
+    expect(h[0].detail.title).toMatch(/^1 enquiries deleted, \d+ released waitlist records deleted, 2 account notices sent, 0 accounts deleted$/);
+    expect(JSON.stringify(h)).not.toMatch(/@/);
+    expect(await fails(as('founder', `select retention_tick(true)`))).toMatch(/permission denied/);
   });
 });

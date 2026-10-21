@@ -1265,8 +1265,8 @@ function person(p?: Row) {
 // ===== History (REQUIREMENTS §28) =====
 const ENTITY: Row = { staff: 'employee', categories: 'category', offerings: 'service or product', offering_files: 'product file', work_posts: 'Our Work post', reviews: 'review', enquiries: 'enquiry', page_drafts: 'website draft', page_versions: 'website version',
   customers: 'customer', projects: 'project', offering_policies: 'service payment terms', subscriptions: 'subscription', dues: 'due',
-  billing_tasks: 'billing task', app_settings: 'setting', privacy_requests: 'privacy request', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
-const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted', erase: 'Carried out', done: 'Marked done:' };
+  billing_tasks: 'billing task', app_settings: 'setting', privacy_requests: 'privacy request', retention: 'retention clean-up', email_queue: 'email', assignments: 'project team member', payments: 'customer payment', employee_payments: 'employee payment', expenses: 'expense' };
+const VERB: Row = { insert: 'Added', update: 'Changed', delete: 'Deleted', erase: 'Carried out', done: 'Marked done:', retention: 'Ran' };
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? `${t.slice(0, 57)}…` : t; };
 async function history() {
   const [{ data, error }, who] = await Promise.all([
