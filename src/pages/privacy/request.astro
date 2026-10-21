@@ -1,0 +1,62 @@
+---
+// Withdraw consent or delete data without an account (DECISIONS D71): we email a one-time link to confirm.
+import Site from '../../layouts/Site.astro';
+import { site } from '../../lib/site';
+---
+<Site title="Withdraw consent or delete your data" description="Ask Protonics Tech Labs to delete your personal data or withdraw your consent.">
+  <div class="board top">
+    <div class="intro span-5">
+      <h1>Withdraw consent or delete your data</h1>
+      <p>For enquiries and reviews you sent without an account. We’ll email you a link to confirm it’s you.</p>
+      <p class="muted">Have an account? You can do this yourself on <a href="/account">your account page</a>.</p>
+    </div>
+    <div class="span-7">
+      <form class="form req" action="/api/privacy/request" method="post" novalidate>
+        <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
+        <fieldset>
+          <legend class="sr-only">Your request</legend>
+          <div class="field field--full"><label for="p-email">The email you used</label><input id="p-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+          <div class="field field--full">
+            <span class="label" id="p-kind">What should we do?</span>
+            <div class="choices" role="radiogroup" aria-labelledby="p-kind">
+              <label class="choice"><input type="radio" name="kind" value="delete" checked><span><strong>Delete my data</strong><span class="help">Erase your enquiries and show your reviews as “Former customer”.</span></span></label>
+              <label class="choice"><input type="radio" name="kind" value="withdraw"><span><strong>Withdraw consent</strong><span class="help">Stop using your data. We then erase it in the same way, unless the law makes us keep it.</span></span></label>
+            </div>
+          </div>
+          <p class="help field--full">Records we must keep by law (projects, invoices, payments and refunds) stay with us.</p>
+          {site.turnstileSiteKey && <div class="field field--full"><div class="cf-turnstile" data-sitekey={site.turnstileSiteKey} data-theme="auto"></div></div>}
+        </fieldset>
+        <div class="form-ok" data-ok hidden tabindex="-1">
+          <h3>Check your email.</h3>
+          <p class="muted">We’ve sent a link to confirm to that address. It works once, for 24 hours. Nothing changes until you confirm.</p>
+        </div>
+        <div class="form-nav"><button class="btn" type="submit">Email me the confirmation link</button></div>
+      </form>
+    </div>
+  </div>
+</Site>
+{site.turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+
+<script>
+  import { apiForm } from '../../scripts/api-form';
+  const form = document.querySelector<HTMLFormElement>('form.req')!;
+  apiForm(form, () => {
+    form.querySelector('fieldset')!.hidden = true;
+    form.querySelector<HTMLElement>('.form-nav')!.hidden = true;
+    const ok = form.querySelector<HTMLElement>('[data-ok]')!;
+    ok.hidden = false;
+    ok.focus();
+  });
+</script>
+
+<style>
+  .top { padding-top: clamp(32px, 6vw, 96px); }
+  .intro { display: grid; gap: 16px; align-content: start; padding: 0 8px; }
+  .intro h1 { font-size: var(--step-head); }
+  .choices { display: grid; gap: 10px; }
+  .choice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; background: var(--surface); cursor: pointer; font-weight: 400; }
+  .choice input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+  .choice > span { display: grid; gap: 4px; }
+  .form-nav { display: flex; justify-content: flex-end; }
+  .req [hidden] { display: none; }
+</style>

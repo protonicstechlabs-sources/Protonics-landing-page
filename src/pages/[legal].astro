@@ -19,6 +19,7 @@ if (!page) return Astro.rewrite('/404');
     <div class="tile span-8 note">
       <p><strong>Pending approval.</strong> The final text is being prepared and has not been published yet.</p>
       <p>Questions in the meantime? <a href="/contact">Contact us</a>.</p>
+      {Astro.params.legal === 'privacy' && <p>To withdraw your consent or delete your data: <a href="/privacy/request">make a request</a>.</p>}
     </div>
   </div>
 </Site>

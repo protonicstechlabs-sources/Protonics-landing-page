@@ -24,7 +24,7 @@ beforeEach(() => {
 async function send(fields) {
   const form = new FormData();
   const all = { name: 'Meena', email: 'meena@example.com', phone: '+91 98765 43210', meeting_type: 'call',
-    flexible_window: 'weekday evenings', offering_ids: SVC, 'cf-turnstile-response': 'token', ...fields };
+    flexible_window: 'weekday evenings', offering_ids: SVC, consent: 'on', 'cf-turnstile-response': 'token', ...fields };
   for (const [k, v] of Object.entries(all)) form.append(k, v);
   const pending = [];
   const res = await POST({ request: new Request('https://protonics.co.in/api/enquiry', { method: 'POST', body: form }),
@@ -62,6 +62,15 @@ describe('enquiry endpoint', () => {
     expect(status).toBe(422);
     expect(out.errors.email).toBeTruthy();
     expect(calls).toHaveLength(0);
+  });
+  it('an unticked Privacy Policy box is refused before the captcha or database', async () => {
+    const { status, out } = await send({ consent: '' });
+    expect([status, out]).toEqual([422, { errors: { consent: 'Please tick to agree to the Privacy Policy.' } }]);
+    expect(calls).toHaveLength(0);
+  });
+  it('the consent travels to the database function, which records it', async () => {
+    await send({});
+    expect(calls.find((c) => c.url.includes('submit_enquiry')).body.p.consent).toBe(true);
   });
   it('an email outage does not fail an enquiry that was saved', async () => {
     resendOk = false;
