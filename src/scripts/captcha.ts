@@ -11,6 +11,7 @@ const key = document.querySelector<HTMLMetaElement>('meta[name="turnstile"]')?.c
 let loading: Promise<void> | null = null;
 let widget: string | null = null;
 let settle: ((token?: string) => void) | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
 const load = () => (loading ??= new Promise<void>((resolve) => {
   const s = Object.assign(document.createElement('script'), { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async: true });
@@ -25,13 +26,23 @@ export async function captchaToken(place: HTMLElement): Promise<string | undefin
   await load();
   if (typeof turnstile === 'undefined') return undefined;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => settle?.(undefined), 30000);
+    timer = setTimeout(() => settle?.(undefined), 30000); // paused while the visitor is asked to tick
     settle = (token) => { clearTimeout(timer); settle = null; resolve(token); };
     if (widget) turnstile.reset(widget);
-    else widget = turnstile.render(place.appendChild(document.createElement('div')), {
-      sitekey: key, execution: 'execute', appearance: 'interaction-only',
-      callback: (token: string) => settle?.(token), 'error-callback': () => settle?.(undefined),
-    });
+    else {
+      // When Cloudflare wants a tick, say so: otherwise the button just waits.
+      const note = Object.assign(document.createElement('p'), { className: 'muted' });
+      note.setAttribute('role', 'status'); // read out when the text appears
+      const say = (text: string) => { note.textContent = text; };
+      widget = turnstile.render(place.appendChild(document.createElement('div')), {
+        sitekey: key, execution: 'execute', appearance: 'interaction-only',
+        callback: (token: string) => { say(''); settle?.(token); },
+        'error-callback': () => { say(''); settle?.(undefined); },
+        'before-interactive-callback': () => { say('Please tick the box to continue.'); clearTimeout(timer); },
+        'after-interactive-callback': () => say(''),
+      });
+      place.append(note);
+    }
     turnstile.execute(widget);
   });
 }
