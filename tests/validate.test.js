@@ -127,3 +127,13 @@ describe('sitemap and robots (audit 22 Oct)', () => {
     expect(robotsTxt('https://example.test')).toBe('User-agent: *\nDisallow: /api/\nDisallow: /account\n\nSitemap: https://example.test/sitemap.xml\n');
   });
 });
+
+describe('missing fields (audit 22 Oct)', () => {
+  it('a request with fields left out gets the same plain messages, never raw validator text', () => {
+    const enq = parseEnquiry(fd({ consent: 'on' })).errors;
+    const rev = parseReview(fd({ consent: 'on' })).errors;
+    expect(enq).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', phone: 'Enter a phone number with 7 to 20 digits.' });
+    expect(rev).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', body: 'Please write a few words.' });
+    expect(JSON.stringify([enq, rev])).not.toMatch(/Invalid input/);
+  });
+});
