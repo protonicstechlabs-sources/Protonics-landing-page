@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { site } from '../src/lib/site';
 import { istToIso, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
 
 const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
@@ -66,5 +67,11 @@ describe('login redirect', () => {
     expect(safeNext('https://evil.com')).toBe('/');
     expect(safeNext('/\\evil.com')).toBe('/');
     expect(safeNext(null)).toBe('/');
+  });
+});
+
+describe('Google sign-in (D75)', () => {
+  it('stays hidden unless GOOGLE_LOGIN is "on"', () => {
+    expect(site.googleLogin).toBe(false);
   });
 });

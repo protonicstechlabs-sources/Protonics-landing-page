@@ -10,6 +10,8 @@ export const site = {
   supabaseUrl: env.SUPABASE_URL || '',
   supabaseAnonKey: env.SUPABASE_ANON_KEY || '',
   turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
+  // "Continue with Google" shows only once Google sign-in is switched on in Supabase (DECISIONS D75).
+  googleLogin: env.GOOGLE_LOGIN === 'on',
 };
 
 export const waLink = (text = '') =>
