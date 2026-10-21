@@ -35,13 +35,14 @@ const next = safeNext(Astro.url.searchParams.get('next'));
               <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
               <div class="field"><label for="l-pass">Password</label><input id="l-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>
               <div class="row"><button class="btn" type="submit">Log in</button><button class="btn btn--quiet" type="button" data-go="signup">New here? Sign up</button></div>
+              <a class="link" href="/forgot-password">Forgot password?</a>
             </form>
           </div>
 
           <form data-view="signup" data-form="signup" novalidate hidden>
             <div class="field"><label for="s-name">Your name</label><input id="s-name" name="name" autocomplete="name" required maxlength="80"></div>
             <div class="field"><label for="s-email">Email</label><input id="s-email" name="email" type="email" autocomplete="email" required></div>
-            <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8"><span class="help">At least 8 characters.</span></div>
+            <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"><span class="help">At least 8 characters.</span></div>
             <Consent id="s-consent" />
             <Consent id="s-adult" adult />
             <div class="row"><button class="btn" type="submit">Create account</button><button class="btn btn--quiet" type="button" data-go="start">I have an account</button></div>
@@ -122,6 +123,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       try { await fn(); } finally { b.disabled = false; }
     };
 
+    if (new URLSearchParams(location.search).has('reset')) fail('Your password is changed. Please log in with the new one.');
     if (new URLSearchParams(location.search).has('logout')) {
       sb.auth.signOut().then(() => view('out'));
     } else {

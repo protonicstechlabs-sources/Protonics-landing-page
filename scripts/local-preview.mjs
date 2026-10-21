@@ -322,8 +322,9 @@ function issueCode(email, type, redirectTo) {
   const code = String(randomInt(0, 1e6)).padStart(6, '0');
   codes.set(email, { code, type, until: Date.now() + 10 * 60e3 });
   // Like Supabase's default email: a link (which signs in and returns to redirect_to) as well as the code.
-  const link = `http://localhost:${PORT}/auth/v1/verify?token=${code}&type=${type === 'signup' ? 'signup' : 'magiclink'}&redirect_to=${encodeURIComponent(redirectTo || SITE)}`;
-  banner(type === 'signup' ? 'SIGN-UP CODE (would be emailed)' : 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`, `Link: ${link}`]);
+  const kind = type === 'signup' || type === 'recovery' ? type : 'magiclink';
+  const link = `http://localhost:${PORT}/auth/v1/verify?token=${code}&type=${kind}&redirect_to=${encodeURIComponent(redirectTo || SITE)}`;
+  banner({ signup: 'SIGN-UP CODE (would be emailed)', recovery: 'PASSWORD RESET LINK (would be emailed)' }[kind] ?? 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`, `Link: ${link}`]);
 }
 
 async function auth(req, claims, path, params, body) {
@@ -360,7 +361,8 @@ async function auth(req, claims, path, params, body) {
     codes.delete(hit[0]);
     const u = (await db.query(`update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where email = $1 returning *`, [hit[0]])).rows[0];
     const s = session(u, [{ method: 'otp', timestamp: now() }]);
-    return { status: 303, headers: { location: `${back}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=3600&refresh_token=${s.refresh_token}&token_type=bearer&type=${hit[1].type === 'signup' ? 'signup' : 'magiclink'}` } };
+    const kind = hit[1].type === 'signup' || hit[1].type === 'recovery' ? hit[1].type : 'magiclink';
+    return { status: 303, headers: { location: `${back}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=3600&refresh_token=${s.refresh_token}&token_type=bearer&type=${kind}` } };
   }
   if (route === 'POST otp') {
     if (!(await userBy('email', email))) throw authFail(422, 'otp_disabled', 'Signups not allowed for otp');
@@ -377,6 +379,10 @@ async function auth(req, claims, path, params, body) {
     const u = (await db.query(`update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where email = $1 returning *`, [email])).rows[0];
     return { status: 200, body: session(u, [{ method: 'otp', timestamp: now() }]) };
   }
+  if (route === 'POST recover') { // like Supabase: the same answer whether or not the email has an account
+    if (await userBy('email', email)) issueCode(email, 'recovery', params.get('redirect_to'));
+    return { status: 200, body: {} };
+  }
   if (route === 'POST resend') {
     const u = await userBy('email', email);
     if (u && !u.email_confirmed_at) issueCode(email, 'signup', params.get('redirect_to'));
@@ -392,8 +398,9 @@ async function auth(req, claims, path, params, body) {
     if (!u) throw authFail(403, 'user_not_found', 'User from sub claim in JWT does not exist');
     return { status: 200, body: publicUser(u) };
   }
-  if (route === 'POST logout') {
-    for (const [t, r] of refreshTokens) if (r.sessionId === claims.session_id) refreshTokens.delete(t);
+  if (route === 'POST logout') { // scope=global ends every session of this person, as Supabase does
+    const all = params.get('scope') === 'global';
+    for (const [t, r] of refreshTokens) if (all ? r.userId === claims.sub : r.sessionId === claims.session_id) refreshTokens.delete(t);
     return { status: 204 };
   }
   if (path === 'admin/users' && req.method === 'POST') {
