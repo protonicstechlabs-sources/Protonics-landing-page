@@ -33,6 +33,12 @@ describe('adding an employee', () => {
     }
     expect(calls.some((u) => u.includes('/auth/v1/admin/users'))).toBe(false);
   });
+  it('uses the same password rule as sign-up for the temporary password', async () => {
+    allowed = true;
+    const r = await call(addStaff, 'founder-token', { email: 'new@example.com', password: 'ä'.repeat(40), name: 'New' });
+    expect([r.status, r.out.error]).toEqual([422, 'Use at most 72 characters.']);
+    expect(calls.some((u) => u.includes('/auth/v1/admin/users'))).toBe(false);
+  });
 });
 
 describe('homepage draft preview', () => {
