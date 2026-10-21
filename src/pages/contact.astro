@@ -1,7 +1,7 @@
 ---
 import Site from '../layouts/Site.astro';
-import { site, waLink } from '../lib/site';
-const wa = waLink('Hi Protonics, I would like to talk about a project.');
+import { site, WA_HELLO, waLink } from '../lib/site';
+const wa = waLink(WA_HELLO);
 ---
 <Site title="Contact" description="Contact Protonics Tech Labs by WhatsApp, email or the project enquiry form.">
   <header class="page-head">
@@ -11,7 +11,7 @@ const wa = waLink('Hi Protonics, I would like to talk about a project.');
   <div class="board">
     <div class="tile span-6 big wa-tile" id="whatsapp" data-reveal>
       <h2>WhatsApp</h2>
-      {wa ? <a class="btn" href={wa} target="_blank" rel="noopener">Chat on WhatsApp</a> : <p class="muted">Our WhatsApp number will be added here (pending).</p>}
+      {wa ? <><a class="link" href={`tel:+${site.whatsapp}`}>{site.phone}</a><a class="btn" href={wa} target="_blank" rel="noopener">Chat on WhatsApp</a></> : <p class="muted">Our WhatsApp number will be added here (pending).</p>}
     </div>
     <div class="tile span-6 big" data-reveal style="--i:1">
       <h2>Send an enquiry</h2>

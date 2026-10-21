@@ -20,7 +20,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   locals.cfContext?.waitUntil((async () => {
     const { data: picked } = e.offering_ids.length ? await db.from('offerings').select('name').in('id', e.offering_ids) : { data: [] };
     const mail = enquiryEmails(e, (picked ?? []).map((o) => o.name));
-    await sendEmail(e.email, mail.thanks.subject, mail.thanks.text);
+    await sendEmail(e.email, mail.thanks.subject, mail.thanks.text, true);
     if (e.urgent) {
       const { data: founders } = await db.rpc('founder_emails');
       const to = (founders ?? []).map((f: string | { founder_emails: string }) => (typeof f === 'string' ? f : f.founder_emails));

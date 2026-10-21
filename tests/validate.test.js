@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { site } from '../src/lib/site';
+import { site, WA_HELLO, waLink } from '../src/lib/site';
 import { istToIso, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
 
 const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
@@ -73,5 +73,14 @@ describe('login redirect', () => {
 describe('Google sign-in (D75)', () => {
   it('stays hidden unless GOOGLE_LOGIN is "on"', () => {
     expect(site.googleLogin).toBe(false);
+  });
+});
+
+describe('contact details (D76)', () => {
+  it('the WhatsApp link, phone and email all come from the one setting', () => {
+    expect(site.whatsapp).toBe('919150204390');
+    expect(site.phone).toBe('+91 91502 04390');
+    expect(site.email).toBe('protonics.support@gmail.com');
+    expect(waLink(WA_HELLO)).toBe(`https://wa.me/919150204390?text=${encodeURIComponent('Hi Protonics, I’d like to talk about a project.')}`);
   });
 });

@@ -29,10 +29,11 @@ export async function dailyBilling(today?: string) {
 // Each email uses two requests (Resend + result), so a batch stays under Cloudflare's 50-request limit.
 export async function sendQueue(limit = 20) {
   if (!configured) return 0;
-  const batch = await rpc<{ id: number; to_email: string; subject: string; body: string }[]>('next_emails', { p_limit: limit });
+  const batch = await rpc<{ id: number; to_email: string; subject: string; body: string; kind: string }[]>('next_emails', { p_limit: limit });
   let sent = 0;
   for (const m of batch) {
-    const ok = await sendEmail(m.to_email, m.subject, m.body).catch(() => false);
+    // Everything but the staff's daily report is a customer email (billing, review requests, waitlists, privacy).
+    const ok = await sendEmail(m.to_email, m.subject, m.body, m.kind !== 'report').catch(() => false);
     await rpc('mark_email', { p_id: m.id, p_ok: ok, p_error: ok ? null : 'Resend did not accept the email' });
     if (ok) sent++;
   }

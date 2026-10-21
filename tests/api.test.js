@@ -42,11 +42,14 @@ describe('enquiry endpoint', () => {
     expect(emails[0].to).toBe('meena@example.com');
     expect(emails[0].text).toMatch(/Thank you for reaching out to Protonics Tech Labs/);
     expect(emails[0].text).toMatch(/review it, then contact you/);
+    expect(emails[0].reply_to).toBe('protonics.support@gmail.com');
+    expect(emails[0].text).toMatch(/Questions\? Reply to this email or write to protonics\.support@gmail\.com\.$/);
   });
   it('an urgent enquiry also alerts the founders at once, with the details', async () => {
     const { emails } = await send({ urgent: 'on', description: 'Our booking bot stopped replying.' });
     expect(emails).toHaveLength(2);
     expect(emails[1].to).toEqual(['f@promote.test', 'c@promote.test']);
+    expect(emails[1].reply_to).toBeUndefined(); // staff alerts keep their plain format
     expect(emails[1].subject).toMatch(/^URGENT enquiry from Meena/);
     expect(emails[1].text).toMatch(/Website development/);
     expect(emails[1].text).toMatch(/booking bot stopped replying/);

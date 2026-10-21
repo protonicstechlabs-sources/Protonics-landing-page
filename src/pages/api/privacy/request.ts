@@ -27,7 +27,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     `Hi,\n\nWe received a request to ${WHAT[kind]} for this email address.\n\nTo confirm, open this link within 24 hours and press the confirm button. The link works once.\n\n${link}\n\n`
     + 'This deletes your account and waitlists if you have one, erases your enquiries and shows your reviews as "Former customer". '
     + 'Records we must keep by law (projects, invoices, payments and refunds) stay with us.\n\n'
-    + 'If you did not ask for this, ignore this email and nothing will change.\n\nProtonics Tech Labs');
+    + 'If you did not ask for this, ignore this email and nothing will change.\n\nProtonics Tech Labs', true);
   if (!sent) return json({ error: 'We couldn’t send the email just now. Please try again later, or contact us.' }, 502);
   return json({ ok: true });
 };

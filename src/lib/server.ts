@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers';
+import { site } from './site';
 
 // Local preview only (npm run local): the captcha check and emails go to the local stand-in instead of
 // Cloudflare and Resend. Never set LOCAL_MOCKS_URL on the live site.
@@ -51,12 +52,14 @@ export const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
 // App emails go through Resend (REQUIREMENTS §34). Returns false when email isn't set up yet.
-export async function sendEmail(to: string | string[], subject: string, text: string) {
+// Customer emails reply to the support address and name it at the end (DECISIONS D76); staff alerts don't.
+export async function sendEmail(to: string | string[], subject: string, text: string, customer = false) {
+  const reply = customer && site.email ? { reply_to: site.email, text: `${text}\n\nQuestions? Reply to this email or write to ${site.email}.` } : { text };
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   const r = await fetch(RESEND_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, text }),
+    body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, ...reply }),
   });
   return r.ok;
 }

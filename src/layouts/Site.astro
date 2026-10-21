@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import jost from '../assets/fonts/jost-latin.woff2?url';
-import { site, waLink } from '../lib/site';
+import { site, WA_HELLO, waLink } from '../lib/site';
 
 interface Props { title?: string; description?: string; }
 const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.' } = Astro.props;
@@ -11,7 +11,7 @@ const nav = [
   ['/services', 'Services'], ['/products', 'Products'], ['/work', 'Our Work'], ['/reviews', 'Reviews'], ['/contact', 'Contact'],
 ];
 const here = (href: string) => (path === href || path.startsWith(href + '/') ? 'page' : undefined);
-const wa = waLink('Hi Protonics, I would like to talk about a project.');
+const wa = waLink(WA_HELLO);
 ---
 <!doctype html>
 <html lang="en">
@@ -83,7 +83,7 @@ const wa = waLink('Hi Protonics, I would like to talk about a project.');
         <strong>Contact</strong>
         <a href="/contact">Contact page</a>
         {site.email ? <a href={`mailto:${site.email}`}>{site.email}</a> : <span class="muted">Email: pending</span>}
-        {wa ? <a href={wa}>WhatsApp</a> : <span class="muted">WhatsApp: pending</span>}
+        {wa ? <><a href={`tel:+${site.whatsapp}`}>{site.phone}</a><a href={wa} target="_blank" rel="noopener">WhatsApp</a></> : <span class="muted">WhatsApp: pending</span>}
         {site.social.length ? site.social.map((s) => <a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a>) : <span class="muted">Social links: pending</span>}
       </div>
       <div><strong>Protonics Tech Labs</strong><span>{site.tagline}</span><span class="muted">protonics.co.in (pending)</span></div>
