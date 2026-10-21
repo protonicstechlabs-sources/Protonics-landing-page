@@ -15,6 +15,7 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   <title>Protonics Tech Labs admin</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
+  {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
   <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
   <script is:inline>try { const t = localStorage.getItem('promote-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
@@ -24,6 +25,7 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
       <div class="gate form"><h1>Protonics admin</h1><p class="form-error">The admin portal is not connected to the database yet. See docs/SETUP.md.</p></div>
     ) : (
       <>
+        <div data-captcha></div>
         <div class="gate form" data-view="password" hidden>
           <h1>Protonics admin</h1>
           <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>

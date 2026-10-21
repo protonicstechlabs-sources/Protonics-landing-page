@@ -67,7 +67,7 @@ beforeAll(async () => {
       ('10000000-0000-0000-0000-000000000004', 'product', 'cam', 'Camera kit', 'hardware', 'waitlist', now() - interval '1 day');
     insert into reviews (name, email, rating, body, status) values
       ('Asha', 'asha@example.com', 5, 'Good', 'approved'), ('Ravi', 'ravi@example.com', 4, 'Pending one', 'pending');
-    insert into consents (user_id, form, policy_version) values ('${ids.customer}', 'signup', 'test');
+    insert into consents (user_id, form, policy_version, adult) values ('${ids.customer}', 'signup', 'test', true);
   `);
 });
 
@@ -772,8 +772,8 @@ describe('privacy consent and data rights (D68–D74)', () => {
     const join = () => as('gnew', `insert into waitlist (offering_id) values ('${CAM}')`, [], google);
     expect((await as('gnew', 'select customer_ok() ok, customer_ready() ready, has_consent() c', [], google)).rows[0]).toEqual({ ok: true, ready: false, c: false });
     expect(await fails(join())).toMatch(/row-level security/);
-    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g') r`, [ids.gnew])).r).toBe(true);
-    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g') r`, [ids.gnew])).r).toBe(null);
+    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g', 'given', true) r`, [ids.gnew])).r).toBe(true);
+    expect((await one(`select record_consent($1, 'gnew@example.com', 'google', 'ip-g', 'given', true) r`, [ids.gnew])).r).toBe(null);
     await join();
     expect(await svc(`select form, policy_version from consents where user_id = $1`, [ids.gnew])).toEqual([{ form: 'google', policy_version: 'v-2026-11' }]);
   });
@@ -781,7 +781,7 @@ describe('privacy consent and data rights (D68–D74)', () => {
   describe('withdraw consent and delete my account', () => {
     let enqId, revId, res;
     beforeAll(async () => {
-      await Q(`insert into consents (user_id, form, policy_version) values ($1, 'signup', 'v1')`, [ids.leaver]);
+      await Q(`insert into consents (user_id, form, policy_version, adult) values ($1, 'signup', 'v1', true)`, [ids.leaver]);
       await as('leaver', `insert into waitlist (offering_id) values ('${CAM}')`);
       enqId = (await one(`select submit_enquiry($1, 'ip-l') id`, [enquiry({ email: 'Leaver@example.com', name: 'Leela', phone: '+91 90000 11111' })])).id;
       revId = (await one(`select submit_review($1, 'ip-l') id`, [review('leaver@example.com', { name: 'Leela R' })])).id;
@@ -957,8 +957,46 @@ describe('retention clean-up (Privacy Policy §6, D78)', () => {
   });
   it('History gets counts only, and only the server can run it', async () => {
     const h = (await Q(`select detail from audit_log where entity = 'retention' order by id`)).rows;
-    expect(h[0].detail.title).toMatch(/^1 enquiries deleted, \d+ released waitlist records deleted, 2 account notices sent, 0 accounts deleted$/);
+    expect(h[0].detail.title).toMatch(/^1 enquiries deleted, \d+ released waitlist records deleted, 2 account notices sent, 0 accounts deleted, \d+ security records deleted$/);
     expect(JSON.stringify(h)).not.toMatch(/@/);
     expect(await fails(as('founder', `select retention_tick(true)`))).toMatch(/permission denied/);
+  });
+});
+
+describe('launch decisions (D79–D80)', () => {
+  const Q = (sql, params) => db.query(sql, params);
+  const one = async (sql, params) => (await as('service', sql, params)).rows[0];
+  const KID = '00000000-0000-0000-0000-0000000000d1';
+  beforeAll(() => db.exec(`
+    insert into auth.users (id, email) values ('${KID}', 'kid@example.com');
+    insert into logins (user_id, session_id) values ('${KID}', '50000000-0000-0000-0000-0000000000d1');
+  `));
+  ids.kid = KID;
+
+  it('an account is ready only once its consent also confirms 18 or older', async () => {
+    const ready = () => as('kid', 'select customer_ready() r').then((x) => x.rows[0].r);
+    await Q(`insert into consents (user_id, form, policy_version) values ($1, 'signup', 'old')`, [KID]); // consent without the 18+ tick
+    expect(await ready()).toBe(false);
+    expect((await one(`select record_consent($1, 'kid@example.com', 'account', 'ip-k', 'given', true) r`, [KID])).r).toBe(true);
+    expect(await ready()).toBe(true);
+    expect((await one(`select record_consent($1, 'kid@example.com', 'account', 'ip-k', 'given', true) r`, [KID])).r).toBe(null); // once
+    expect((await Q(`select adult from consents where user_id = $1 order by id`, [KID])).rows.map((r) => r.adult)).toEqual([false, true]);
+  });
+  it('the security log is written by the server only and read by founders only', async () => {
+    await as('service', `insert into security_log (method, path, status, ip_hash) values ('POST', '/api/enquiry', 200, 'h1')`);
+    expect((await as('founder', `select path from security_log`)).rows.map((r) => r.path)).toContain('/api/enquiry');
+    for (const who of ['employee', 'customer']) expect((await as(who, `select * from security_log`)).rows).toEqual([]);
+    expect(await fails(as('anon', `select * from security_log`))).toMatch(/permission denied/);
+    expect(await fails(as('founder', `insert into security_log (method, path, status) values ('GET', '/x', 200)`))).toMatch(/permission denied|row-level/);
+  });
+  it('security records are deleted after 180 days by the live clean-up, and only counted in a dry run', async () => {
+    await Q(`insert into security_log (method, path, status, at) values ('POST', '/api/old', 200, now() - interval '181 days'), ('POST', '/api/recent', 200, now() - interval '179 days')`);
+    await Q(`update logins set at = now() - interval '181 days' where user_id = $1`, [KID]);
+    const dry = (await one(`select retention_tick(false) r`)).r;
+    expect(dry.security_records_deleted).toBe(2);
+    expect((await Q(`select count(*)::int n from security_log where path = '/api/old'`)).rows[0].n).toBe(1);
+    await one(`select retention_tick(true) r`);
+    expect((await Q(`select path from security_log where path like '/api/%' order by path`)).rows.map((r) => r.path)).toEqual(['/api/enquiry', '/api/recent']);
+    expect((await Q(`select count(*)::int n from logins where user_id = $1`, [KID])).rows[0].n).toBe(0);
   });
 });

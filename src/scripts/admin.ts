@@ -1,6 +1,7 @@
 // Admin portal client. The database (row-level security + has_perm) is the lock; `can` below only hides
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
 import { arrived, sb as client, token } from './auth';
+import { captchaFailed, captchaToken } from './captcha';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 import { fullReport } from '../lib/report';
 import { TRIAL_TERMS, addMonths, inr, parsePaymentsCsv, progress, refundPlan, schedule, toPaise, trialEndsOn, type Terms } from '../lib/money';
@@ -123,12 +124,14 @@ let linkFailed = /error_code=|error=/.test(arrived);
 function boot() {
   onSubmit(q('[data-form="password"]'), async (f) => {
     email = f.email.trim();
-    const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
-    if (error) return msg('That email and password don’t match.');
+    // Each Supabase sign-in call carries a fresh "I am human" token once the captcha is on (DECISIONS D81).
+    const human = () => captchaToken(q('[data-captcha]'));
+    const { error } = await sb.auth.signInWithPassword({ email, password: f.password, options: { captchaToken: await human() } });
+    if (error) return msg(captchaFailed(error.message) ? 'Please complete the “I am human” check and try again.' : 'That email and password don’t match.');
     const { data: ok } = await sb.rpc('begin_admin_login');
     await sb.auth.signOut({ scope: 'local' });
     if (!ok) return msg('This account doesn’t have admin access.');
-    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}/admin` } });
+    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}/admin`, captchaToken: await human() } });
     if (sent) return msg('We couldn’t send the code. Please wait a minute and try again.');
     q('[data-email]').textContent = email;
     view('code');

@@ -2,6 +2,7 @@
 import Site from '../layouts/Site.astro';
 import { site, WA_HELLO, waLink } from '../lib/site';
 const wa = waLink(WA_HELLO);
+const social = site.social.length > 0; // the Social tile shows once there are real links
 ---
 <Site title="Contact" description="Contact Protonics Tech Labs by WhatsApp, email or the project enquiry form.">
   <header class="page-head">
@@ -11,21 +12,21 @@ const wa = waLink(WA_HELLO);
   <div class="board">
     <div class="tile span-6 big wa-tile" id="whatsapp" data-reveal>
       <h2>WhatsApp</h2>
-      {wa ? <><a class="link" href={`tel:+${site.whatsapp}`}>{site.phone}</a><a class="btn" href={wa} target="_blank" rel="noopener">Chat on WhatsApp</a></> : <p class="muted">Our WhatsApp number will be added here (pending).</p>}
+      {wa ? <><a class="link" href={`tel:+${site.whatsapp}`}>{site.phone}</a><a class="btn" href={wa} target="_blank" rel="noopener">Chat on WhatsApp</a></> : null}
     </div>
     <div class="tile span-6 big" data-reveal style="--i:1">
       <h2>Send an enquiry</h2>
       <a class="btn" href="/enquiry">Tell us about your project</a>
     </div>
-    <div class="tile span-4" data-reveal style="--i:2">
+    <div class={`tile ${social ? 'span-4' : 'span-6'}`} data-reveal style="--i:2">
       <h3>Email</h3>
-      {site.email ? <a class="link" href={`mailto:${site.email}`}>{site.email}</a> : <p class="muted">Pending</p>}
+      <a class="link" href={`mailto:${site.email}`}>{site.email}</a>
     </div>
-    <div class="tile span-4" data-reveal style="--i:3">
+    {social && <div class="tile span-4" data-reveal style="--i:3">
       <h3>Social</h3>
-      {site.social.length ? <ul>{site.social.map((s) => <li><a class="link" href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}</ul> : <p class="muted">Pending</p>}
-    </div>
-    <div class="tile span-4 meet" data-reveal style="--i:4">
+      <ul>{site.social.map((s) => <li><a class="link" href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}</ul>
+    </div>}
+    <div class={`tile ${social ? 'span-4' : 'span-6'} meet`} data-reveal style="--i:4">
       <h3>Meetings</h3>
       <p>Calls: at least 24 hours’ notice.</p>
       <p>In person: at least 36 hours’ notice, Chennai only.</p>

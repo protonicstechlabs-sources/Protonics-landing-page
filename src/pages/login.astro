@@ -19,6 +19,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       ) : (
         <div class="form auth" data-next={next}>
           <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
+          <div data-captcha></div>
 
           <div data-view="start">
             {site.googleLogin && <>
@@ -27,6 +28,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
               Continue with Google
             </button>
             <Consent id="g-consent" name="" />
+            <Consent id="g-adult" name="" adult />
             <p class="or">or with email</p>
             </>}
             <form data-form="login" novalidate>
@@ -41,6 +43,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
             <div class="field"><label for="s-email">Email</label><input id="s-email" name="email" type="email" autocomplete="email" required></div>
             <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8"><span class="help">At least 8 characters.</span></div>
             <Consent id="s-consent" />
+            <Consent id="s-adult" adult />
             <div class="row"><button class="btn" type="submit">Create account</button><button class="btn btn--quiet" type="button" data-go="start">I have an account</button></div>
           </form>
 
@@ -51,8 +54,9 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           </form>
 
           <form data-view="consent" data-form="consent" novalidate hidden>
-            <p>One more step: please agree to our Privacy Policy to use your account. Without it, we can’t keep your account.</p>
+            <p>One more step: please agree to our Privacy Policy and confirm you’re 18 or older to use your account. Without both, we can’t keep your account.</p>
             <Consent id="c-consent" />
+            <Consent id="c-adult" adult />
             <div class="row"><button class="btn" type="submit">Continue</button><button class="btn btn--quiet" type="button" data-decline>No thanks, delete my account</button></div>
           </form>
 
@@ -68,6 +72,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
 
 <script>
   import { arrived, sb } from '../scripts/auth';
+  import { captchaFailed, captchaToken } from '../scripts/captcha';
   const root = document.querySelector<HTMLElement>('.auth');
   if (root && sb) {
     // Supabase's default email has a sign-in link, not a code (DECISIONS D67). The link comes back to /login; where the
@@ -101,8 +106,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       const ticked = (() => { try { return localStorage.getItem(CONSENT_KEY); } catch { return null; } })();
       try { localStorage.removeItem(CONSENT_KEY); } catch {}
       const { data: { user } } = await sb.auth.getUser();
-      const form = ticked ?? (user?.user_metadata?.consent === true ? 'signup' : null);
-      if (form && (await authed('/api/consent', { agree: true, form })).ok) return done();
+      const form = ticked ?? (user?.user_metadata?.consent === true && user.user_metadata.adult === true ? 'signup' : null);
+      if (form && (await authed('/api/consent', { agree: true, adult: true, form })).ok) return done();
       view('consent');
     };
     const verified = async () => Boolean((await sb.rpc('customer_ok')).data);
@@ -133,16 +138,19 @@ const next = safeNext(Astro.url.searchParams.get('next'));
 
     root.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => b.addEventListener('click', () => view(b.dataset.go!)));
     root.querySelector('[data-google]')?.addEventListener('click', async () => {
-      const box = root.querySelector<HTMLInputElement>('#g-consent')!;
-      if (!box.checked) { fail('Please tick “I agree to the Privacy Policy” to continue with Google.'); return box.focus(); }
+      const box = [...root.querySelectorAll<HTMLInputElement>('#g-consent, #g-adult')].find((b) => !b.checked);
+      if (box) { fail('Please tick both boxes to continue with Google.'); return box.focus(); }
       try { localStorage.setItem(CONSENT_KEY, 'google'); } catch {}
       const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/login?next=${encodeURIComponent(next)}` } });
       if (error) fail('Google sign-in is not available right now. Please use email.');
     });
 
     // Every email login is password, then a code we email (DECISIONS D7). The database only accepts the pair.
-    const sendLoginCode = () => { remember(); return sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, ...back } }); };
-    const resendSignup = () => { remember(); return sb.auth.resend({ type: 'signup', email, options: back }); };
+    // Each Supabase sign-in call carries a fresh "I am human" token once the captcha is on (DECISIONS D81).
+    const human = () => captchaToken(root.querySelector<HTMLElement>('[data-captcha]')!);
+    const HUMAN = 'Please complete the “I am human” check and try again.';
+    const sendLoginCode = async () => { remember(); return sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, ...back, captchaToken: await human() } }); };
+    const resendSignup = async () => { remember(); return sb.auth.resend({ type: 'signup', email, options: { ...back, captchaToken: await human() } }); };
 
     root.querySelectorAll<HTMLFormElement>('[data-form]').forEach((form) => form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -152,7 +160,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       busy(form, async () => {
         if (form.dataset.form === 'login') {
           email = f.email.trim();
-          const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
+          const { error } = await sb.auth.signInWithPassword({ email, password: f.password, options: { captchaToken: await human() } });
+          if (captchaFailed(error?.message)) return fail(HUMAN);
           if (error?.message.toLowerCase().includes('not confirmed')) {
             await resendSignup();
             return askCode('signup');
@@ -160,15 +169,15 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           if (error) return fail('That email and password don’t match. Please try again.');
           const started = (await sb.rpc('begin_login')).data;
           const { error: sent } = started ? await sendLoginCode() : { error: true };
-          if (sent) { await sb.auth.signOut({ scope: 'local' }); return fail('We couldn’t send your code. Please try again in a minute.'); }
+          if (sent) { await sb.auth.signOut({ scope: 'local' }); return fail(captchaFailed((sent as { message?: string }).message) ? HUMAN : 'We couldn’t send your code. Please try again in a minute.'); }
           return askCode('login');
         }
         if (form.dataset.form === 'signup') {
           email = f.email.trim();
           remember();
           try { localStorage.setItem(CONSENT_KEY, 'signup'); } catch {}
-          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name, consent: true }, ...back } });
-          if (error) return fail(error.message);
+          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name, consent: true, adult: true }, ...back, captchaToken: await human() } });
+          if (error) return fail(captchaFailed(error.message) ? HUMAN : error.message);
           return askCode('signup');
         }
         if (form.dataset.form === 'otp') {
@@ -180,7 +189,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           fail(mode === 'signup' ? 'Your email is verified. Please log in.' : 'That took too long. Please log in again.');
         }
         if (form.dataset.form === 'consent') {
-          if ((await authed('/api/consent', { agree: true, form: 'account' })).ok) return done();
+          if ((await authed('/api/consent', { agree: true, adult: true, form: 'account' })).ok) return done();
           fail('We couldn’t save that. Please try again.');
         }
       });

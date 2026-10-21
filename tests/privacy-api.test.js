@@ -53,20 +53,25 @@ describe('review endpoint', () => {
 describe('account consent (sign-up and Google)', () => {
   it('needs the tick and a finished login', async () => {
     expect((await post(consent, '/api/consent', { json: {}, token: 'tok' })).status).toBe(422);
-    expect((await post(consent, '/api/consent', { json: { agree: true } })).status).toBe(401);
+    expect((await post(consent, '/api/consent', { json: { agree: true, adult: true } })).status).toBe(401);
     ok = false;
-    expect((await post(consent, '/api/consent', { json: { agree: true }, token: 'tok' })).status).toBe(401);
+    expect((await post(consent, '/api/consent', { json: { agree: true, adult: true }, token: 'tok' })).status).toBe(401);
+    expect(called('record_consent')).toBeUndefined();
+  });
+  it('needs "I am 18 or older" too (Terms §3)', async () => {
+    expect(await post(consent, '/api/consent', { json: { agree: true }, token: 'tok' }))
+      .toEqual({ status: 422, out: { errors: { adult: 'You need to be 18 or older to have an account.' } } });
     expect(called('record_consent')).toBeUndefined();
   });
   it('records it for the signed-in account, with a hashed IP', async () => {
-    expect(await post(consent, '/api/consent', { json: { agree: true, form: 'signup' }, token: 'tok' })).toEqual({ status: 200, out: { ok: true } });
+    expect(await post(consent, '/api/consent', { json: { agree: true, adult: true, form: 'signup' }, token: 'tok' })).toEqual({ status: 200, out: { ok: true } });
     const b = called('record_consent').body;
-    expect(b).toMatchObject({ p_user: 'u-1', p_email: 'leela@example.com', p_form: 'signup' });
+    expect(b).toMatchObject({ p_user: 'u-1', p_email: 'leela@example.com', p_form: 'signup', p_adult: true });
     expect(b.p_ip_hash).toMatch(/^[0-9a-f]{64}$/);
   });
   it('a Google account is recorded as Google sign-up, whatever the browser says', async () => {
     user.app_metadata.provider = 'google';
-    await post(consent, '/api/consent', { json: { agree: true, form: 'signup' }, token: 'tok' });
+    await post(consent, '/api/consent', { json: { agree: true, adult: true, form: 'signup' }, token: 'tok' });
     expect(called('record_consent').body.p_form).toBe('google');
   });
 });
@@ -123,5 +128,19 @@ describe('emailed data requests', () => {
   it('a malformed token never reaches the database', async () => {
     expect((await post(confirm, '/api/privacy/confirm', { json: { token: 'short' } })).status).toBe(410);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('security log (D80)', () => {
+  it('records each API request with a hashed IP, never the address', async () => {
+    const { logSecurity } = await import('../src/lib/db');
+    const pending = [];
+    logSecurity({ cfContext: { waitUntil: (p) => pending.push(p) } },
+      new Request('https://protonics.test/api/enquiry', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9', 'user-agent': 'UA' } }), '/api/enquiry', 429);
+    await Promise.all(pending);
+    const row = calls.find((c) => c.url.includes('/rest/v1/security_log')).body;
+    expect(row).toMatchObject({ method: 'POST', path: '/api/enquiry', status: 429, user_agent: 'UA' });
+    expect(row.ip_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(row)).not.toContain('203.0.113.9');
   });
 });

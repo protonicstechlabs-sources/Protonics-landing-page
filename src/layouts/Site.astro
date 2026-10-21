@@ -30,6 +30,7 @@ const wa = waLink(WA_HELLO);
   {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(orgSchema(Astro.url.origin)).replace(/</g, '\\u003c')} />}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
+  {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
   <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
   <script is:inline>
     document.documentElement.classList.add('js');
@@ -87,11 +88,11 @@ const wa = waLink(WA_HELLO);
       <div>
         <strong>Contact</strong>
         <a href="/contact">Contact page</a>
-        {site.email ? <a href={`mailto:${site.email}`}>{site.email}</a> : <span class="muted">Email: pending</span>}
-        {wa ? <><a href={`tel:+${site.whatsapp}`}>{site.phone}</a><a href={wa} target="_blank" rel="noopener">WhatsApp</a></> : <span class="muted">WhatsApp: pending</span>}
-        {site.social.length ? site.social.map((s) => <a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a>) : <span class="muted">Social links: pending</span>}
+        {site.email && <a href={`mailto:${site.email}`}>{site.email}</a>}
+        {wa ? <><a href={`tel:+${site.whatsapp}`}>{site.phone}</a><a href={wa} target="_blank" rel="noopener">WhatsApp</a></> : null}
+        {site.social.map((s) => <a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a>)}
       </div>
-      <div><strong>Protonics Tech Labs</strong><span>{site.tagline}</span><span class="muted">protonics.co.in (pending)</span></div>
+      <div><strong>Protonics Tech Labs</strong><span>{site.tagline}</span></div>
     </div>
     <div class="copy"><span>© {new Date().getFullYear()} Protonics Tech Labs</span><a href="#main">Back to top</a></div>
   </footer>
