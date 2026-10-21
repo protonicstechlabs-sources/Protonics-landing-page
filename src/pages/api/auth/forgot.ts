@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { configured, serverDb } from '../../../lib/db';
-import { clientIp, humanCheck, ipHash, json } from '../../../lib/server';
+import { NOT_A_FORM, readForm, clientIp, humanCheck, ipHash, json } from '../../../lib/server';
 import { parseForgot } from '../../../lib/validate';
 
 const PER_IP_PER_HOUR = 5;
@@ -11,7 +11,8 @@ const PER_IP_PER_HOUR = 5;
 // (counted in security_log), and Supabase's one email per address per minute.
 export const POST: APIRoute = async ({ request, url }) => {
   if (!configured) return json({ error: 'Password reset isn’t connected yet. Please contact us on WhatsApp.' }, 503);
-  const form = await request.formData();
+  const form = await readForm(request);
+  if (!form) return NOT_A_FORM();
   const parsed = parseForgot(form);
   if (!parsed.ok) return json({ errors: parsed.errors }, 422);
   const ip = clientIp(request);

@@ -1,6 +1,9 @@
 // Forgot password (DECISIONS D83), with Supabase and Turnstile replaced by fakes.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '../src/pages/api/auth/forgot';
+import { POST as enquiryPost } from '../src/pages/api/enquiry';
+import { POST as reviewPost } from '../src/pages/api/review';
+import { POST as privacyPost } from '../src/pages/api/privacy/request';
 import { passwordProblem } from '../src/lib/password';
 
 const reply = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -61,5 +64,17 @@ describe('the password rule (sign-up and reset)', () => {
     expect(passwordProblem('ä'.repeat(40))).toBe('Use at most 72 characters.'); // 80 bytes
     expect(passwordProblem('long enough', 'different')).toBe('The two passwords don’t match.');
     expect(passwordProblem('long enough', 'long enough')).toBe('');
+  });
+});
+
+describe('form endpoints refuse a body that is not a form (security pass, item 9)', () => {
+  it('answers 400 with a plain message, before any other work', async () => {
+    for (const [path, handler] of [['enquiry', enquiryPost], ['review', reviewPost], ['privacy/request', privacyPost], ['auth/forgot', POST]]) {
+      for (const init of [{}, { body: '{}', headers: { 'content-type': 'application/json' } }, { body: 'x', headers: { 'content-type': 'multipart/form-data' } }]) {
+        const res = await handler({ request: new Request(`https://protonics.test/api/${path}`, { method: 'POST', ...init }), url: new URL(`https://protonics.test/api/${path}`), locals: {} });
+        expect([path, res.status, await res.json()]).toEqual([path, 400, { error: 'Please send the form again.' }]);
+      }
+    }
+    expect(calls).toEqual([]);
   });
 });

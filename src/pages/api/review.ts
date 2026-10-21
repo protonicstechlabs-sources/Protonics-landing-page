@@ -1,11 +1,12 @@
 import type { APIRoute } from 'astro';
 import { configured, serverDb } from '../../lib/db';
-import { clientIp, dbMessage, humanCheck, ipHash, json } from '../../lib/server';
+import { NOT_A_FORM, readForm, clientIp, dbMessage, humanCheck, ipHash, json } from '../../lib/server';
 import { parseReview } from '../../lib/validate';
 
 export const POST: APIRoute = async ({ request }) => {
   if (!configured) return json({ error: 'Reviews are not connected yet.' }, 503);
-  const form = await request.formData();
+  const form = await readForm(request);
+  if (!form) return NOT_A_FORM();
   const parsed = parseReview(form);
   if (!parsed.ok) return json({ errors: parsed.errors }, 422);
   const ip = clientIp(request);

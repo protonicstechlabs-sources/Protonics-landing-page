@@ -1,11 +1,12 @@
 import type { APIRoute } from 'astro';
 import { configured, serverDb } from '../../lib/db';
-import { clientIp, dbMessage, humanCheck, ipHash, json, sendEmail } from '../../lib/server';
+import { NOT_A_FORM, readForm, clientIp, dbMessage, humanCheck, ipHash, json, sendEmail } from '../../lib/server';
 import { enquiryEmails, parseEnquiry } from '../../lib/validate';
 
 export const POST: APIRoute = async ({ request, locals }) => {
   if (!configured) return json({ error: 'Enquiries are not connected yet. Please use WhatsApp for now.' }, 503);
-  const form = await request.formData();
+  const form = await readForm(request);
+  if (!form) return NOT_A_FORM();
   const parsed = parseEnquiry(form);
   if (!parsed.ok) return json({ errors: parsed.errors }, 422);
   const ip = clientIp(request);
