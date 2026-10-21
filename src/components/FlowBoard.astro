@@ -84,14 +84,12 @@
       const list = DATA[biz];
       const incoming = make(list[cursor++ % list.length], 'new');
       incoming.style.transform = `translateY(${VISIBLE * ROW}px)`;
-      incoming.style.opacity = '0';
       box.append(incoming);
       const leaving = rows.shift()!;
       leaving.style.transform = `translateY(${-ROW}px)`;
-      leaving.style.opacity = '0';
       setTimeout(() => leaving.remove(), 800);
       rows.push(incoming);
-      requestAnimationFrame(() => requestAnimationFrame(() => { incoming.style.opacity = '1'; place(); }));
+      requestAnimationFrame(() => requestAnimationFrame(() => place()));
     }, 900);
   };
   fill();
@@ -118,7 +116,7 @@
   .seg button[aria-pressed="true"] { background: var(--band-ink); color: var(--band); }
   .seg button:hover:not([aria-pressed="true"]) { color: var(--band-ink); }
   .rows { position: relative; flex: 1; min-height: 316px; overflow: hidden; }
-  .row { position: absolute; inset: 0 0 auto; height: 60px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 0 8px 0 16px; background: var(--band-row); transition: transform 800ms var(--ease-out), opacity 500ms; will-change: transform; }
+  .row { position: absolute; inset: 0 0 auto; height: 60px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 0 8px 0 16px; background: var(--band-row); transition: transform 800ms var(--ease-out); will-change: transform; }
   .row-text { min-width: 0; }
   .row-msg, .row-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row-msg { font-weight: 500; }
