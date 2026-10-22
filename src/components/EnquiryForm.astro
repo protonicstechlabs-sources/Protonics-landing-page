@@ -188,7 +188,9 @@ const wa = waLink();
         const row = document.createElement('div');
         const dt = document.createElement('dt'), dd = document.createElement('dd');
         dt.textContent = label;
-        dd.textContent = text;
+        const shown = document.createElement('span');
+        shown.textContent = text;
+        dd.append(shown);
         row.append(dt, dd);
         if (target) {
           const edit = document.createElement('button');
@@ -202,7 +204,7 @@ const wa = waLink();
             show(steps.findIndex((s) => s.contains(el)), false);
             el.focus();
           });
-          row.append(edit);
+          dd.append(edit); // inside the dd: a dl may only hold dt and dd
         }
         dl.append(row);
       }
@@ -282,9 +284,11 @@ const wa = waLink();
   dialog.review h2 { margin: 0 0 8px; }
   dialog.review h3 { margin: 20px 0 6px; font-size: var(--step-body); }
   dialog.review dl { margin: 0; display: grid; gap: 8px; }
-  dialog.review dl > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
+  dialog.review dl > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 4px 12px; align-items: start; }
   dialog.review dt { color: var(--muted); }
-  dialog.review dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  dialog.review dd { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+  dialog.review dd > span { overflow-wrap: anywhere; white-space: pre-line; }
+  dialog.review dd .text-btn { min-height: 32px; margin-top: -4px; }
   .review-actions { margin-top: 24px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  @media (max-width: 480px) { dialog.review dl > div { grid-template-columns: minmax(0, 1fr) auto; } dialog.review dd { grid-column: 1; } }
+  @media (max-width: 480px) { dialog.review dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 </style>
