@@ -57,13 +57,17 @@ export const NOT_A_FORM = () => json({ error: 'Please send the form again.' }, 4
 
 // App emails go through Resend (REQUIREMENTS §34). Returns false when email isn't set up yet.
 // Customer emails reply to the support address and name it at the end (DECISIONS D76); staff alerts don't.
-export async function sendEmail(to: string | string[], subject: string, text: string, customer = false) {
-  const reply = customer && site.email ? { reply_to: site.email, text: `${text}\n\nQuestions? Reply to this email or write to ${site.email}.` } : { text };
+// Non-transactional emails (review requests) also carry List-Unsubscribe and say how to stop them; opting out is by
+// reply for now (launch-ready, phase 3).
+export async function sendEmail(to: string | string[], subject: string, text: string, customer = false, optional = false) {
+  const stop = optional && site.email ? '\n\nDon’t want emails like this? Reply with “unsubscribe” and we’ll stop.' : '';
+  const reply = customer && site.email ? { reply_to: site.email, text: `${text}\n\nQuestions? Reply to this email or write to ${site.email}.${stop}` } : { text };
+  const unsubscribe = stop ? { headers: { 'List-Unsubscribe': `<mailto:${site.email}?subject=Unsubscribe>` } } : {};
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   const r = await fetch(RESEND_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, ...reply }),
+    body: JSON.stringify({ from: env.EMAIL_FROM, to, subject, ...reply, ...unsubscribe }),
   });
   return r.ok;
 }
@@ -99,3 +103,7 @@ export const securityHeaders = (supabaseUrl: string): Record<string, string> => 
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 });
+
+// Plain http is sent to https (HSTS only protects a visitor after their first secure visit). Not on this computer.
+export const httpsRedirect = (url: URL) =>
+  url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? `https://${url.host}${url.pathname}${url.search}` : null;
