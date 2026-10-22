@@ -27,6 +27,10 @@ export const WA_HELLO = 'Hi Protonics, I’d like to talk about a project.';
 export const waLink = (text = '') =>
   site.whatsapp ? `https://wa.me/${site.whatsapp}${text ? `?text=${encodeURIComponent(text)}` : ''}` : '';
 
+// Support email links (Admin v2 FR-102): the visitor's email app with our address in To, or Gmail in a new tab.
+export const supportMail = () => `mailto:${site.email}?subject=Support%20request`;
+export const supportGmail = () => `https://mail.google.com/mail/?view=cm&to=${site.email}&su=Support%20request`;
+
 // Search engines: who we are, from the same contact setting (audit 22 Oct 2026). Chennai is stated in the
 // published Privacy Policy; the street address is given on request, so it isn't listed.
 export const orgSchema = (origin: string) => ({
