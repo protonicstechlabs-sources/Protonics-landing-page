@@ -41,7 +41,7 @@ export async function sendQueue(limit = 20) {
   let sent = 0;
   for (const m of batch) {
     // Everything but the staff's daily report is a customer email (billing, review requests, waitlists, privacy).
-    const ok = await sendEmail(m.to_email, m.subject, m.body, m.kind !== 'report').catch(() => false);
+    const ok = await sendEmail(m.to_email, m.subject, m.body, m.kind !== 'report', m.kind === 'review_request').catch(() => false);
     await rpc('mark_email', { p_id: m.id, p_ok: ok, p_error: ok ? null : 'Resend did not accept the email' });
     if (ok) sent++;
   }
