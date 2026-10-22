@@ -222,7 +222,8 @@ const wa = waLink(WA_HELLO);
   .mobile-menu .btn { margin-top: auto; min-height: 56px; }
   @media (max-width: 1100px) { .nav, .bar .btn, .bar .login { display: none; } .menu-btn { display: grid; } }
 
-  .footer { margin-top: var(--section); background: var(--surface); padding: 64px var(--margin) 24px; }
+  /* Bottom padding keeps the last footer row (Back to top) clear of the WhatsApp button (WCAG 2.4.11). */
+  .footer { margin-top: var(--section); background: var(--surface); padding: 64px var(--margin) 96px; }
   .mark { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; align-items: end; height: clamp(150px, 34svh, 340px); }
   .mark span { display: grid; place-items: end center; height: var(--h); background: var(--c); color: var(--bg); font-weight: 700; font-size: clamp(2rem, 0.8rem + 7vw, 8.5rem); line-height: 0.8; overflow: hidden; transform-origin: bottom; transition: transform 600ms var(--ease-out) var(--d); }
   .js .mark span { transform: scaleY(0.2); }
