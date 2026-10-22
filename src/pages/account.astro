@@ -3,10 +3,10 @@
 // No project portal (REQUIREMENTS §9).
 import Site from '../layouts/Site.astro';
 ---
-<Site title="Your account">
+<Site title="Your account" noindex>
   <header class="page-head">
     <h1 data-who>Your account</h1>
-    <p class="muted" data-email></p>
+    <p class="muted account-email" data-email></p>
   </header>
   <div class="board">
     <section class="tile span-8" aria-labelledby="wl">
@@ -91,6 +91,7 @@ import Site from '../layouts/Site.astro';
 </script>
 
 <style>
+  .page-head .account-email { font-size: var(--step-body); } /* account details, not a heading */
   .h { font-size: var(--step-lead); letter-spacing: -0.02em; margin-bottom: 16px; }
   .list { display: grid; gap: 8px; }
   .list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

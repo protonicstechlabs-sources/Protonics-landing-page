@@ -3,8 +3,9 @@ import '../styles/global.css';
 import jost from '../assets/fonts/jost-latin.woff2?url';
 import { orgSchema, site, WA_HELLO, waLink } from '../lib/site';
 
-interface Props { title?: string; description?: string; }
-const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.' } = Astro.props;
+// schema: extra structured data for this page; noindex: keep sign-in and account pages out of search.
+interface Props { title?: string; description?: string; schema?: object[]; noindex?: boolean }
+const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.', schema = [], noindex = false } = Astro.props;
 const pageTitle = title ? `${title} · Protonics Tech Labs` : 'Protonics Tech Labs · Helping businesses grow through technology';
 const path = Astro.url.pathname;
 const nav = [
@@ -25,9 +26,16 @@ const wa = waLink(WA_HELLO);
   <meta property="og:type" content="website">
   <meta property="og:url" content={new URL(path, Astro.url.origin)}>
   <meta property="og:site_name" content="Protonics Tech Labs">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content={new URL('/og.png', Astro.url.origin)}>
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Protonics Tech Labs: helping businesses grow through technology.">
+  <meta name="twitter:card" content="summary_large_image">
+  {noindex && <meta name="robots" content="noindex">}
+  {site.googleVerification && <meta name="google-site-verification" content={site.googleVerification}>}
+  {site.bingVerification && <meta name="msvalidate.01" content={site.bingVerification}>}
   <link rel="canonical" href={new URL(path, Astro.url.origin)}>
-  {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(orgSchema(Astro.url.origin)).replace(/</g, '\\u003c')} />}
+  {[...(path === '/' ? [orgSchema(Astro.url.origin)] : []), ...schema].map((s) => <script type="application/ld+json" set:html={JSON.stringify(s).replace(/</g, '\\u003c')} />)}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
   {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
@@ -51,8 +59,10 @@ const wa = waLink(WA_HELLO);
       <button class="icon-btn" id="theme" type="button" aria-label="Switch colour theme">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
-      <a class="login" href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a>
-      <a class="btn" href="/enquiry">Tell us about your project</a>
+      <ul class="bar-links">
+        <li><a class="login" href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a></li>
+        <li><a class="btn" href="/enquiry">Tell us about your project</a></li>
+      </ul>
       <button class="icon-btn menu-btn" id="menu-open" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
@@ -74,6 +84,7 @@ const wa = waLink(WA_HELLO);
     <a class="btn btn--light" href="/enquiry">Tell us about your project</a>
   </div>
 
+  <p class="offline" role="status" data-offline hidden>You’re offline. Forms will work again once you’re back online.</p>
   <main id="main"><slot /></main>
 
   <footer class="footer">
@@ -83,28 +94,36 @@ const wa = waLink(WA_HELLO);
       ))}
     </div>
     <div class="foot">
-      <div><strong>Explore</strong>{nav.slice(0, 4).map(([href, label]) => <a href={href}>{label}</a>)}</div>
-      <div><strong>Policies</strong><a href="/privacy">Privacy Policy</a><a href="/terms">Terms</a><a href="/refunds">Refund and Cancellation</a></div>
-      <div>
-        <strong>Contact</strong>
-        <a href="/contact">Contact page</a>
-        {site.email && <a href={`mailto:${site.email}`}>{site.email}</a>}
-        {wa ? <><a href={`tel:+${site.whatsapp}`}>{site.phone}</a><a href={wa} target="_blank" rel="noopener">WhatsApp</a></> : null}
-        {site.social.map((s) => <a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a>)}
-      </div>
-      <div><strong>Protonics Tech Labs</strong><span>{site.tagline}</span></div>
+      <nav aria-labelledby="f-explore"><h2 class="foot-title" id="f-explore">Explore</h2>
+        <ul>{nav.slice(0, 4).map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul></nav>
+      <nav aria-labelledby="f-policies"><h2 class="foot-title" id="f-policies">Policies</h2>
+        <ul><li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms</a></li><li><a href="/refunds">Refund and Cancellation</a></li></ul></nav>
+      <nav aria-labelledby="f-contact"><h2 class="foot-title" id="f-contact">Contact</h2>
+        <ul>
+          <li><a href="/contact">Contact page</a></li>
+          {site.email && <li><a href={`mailto:${site.email}`}>{site.email}</a></li>}
+          {wa && <li><a href={`tel:+${site.whatsapp}`}>{site.phone}</a></li>}
+          {wa && <li><a href={wa} target="_blank" rel="noopener">WhatsApp<span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a></li>}
+          {site.social.map((s) => <li><a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}
+        </ul></nav>
+      <div aria-labelledby="f-about" role="group"><h2 class="foot-title" id="f-about">Protonics Tech Labs</h2><p>{site.tagline}</p><p class="muted">Run by {site.owner}, sole proprietor. {site.place}.</p></div>
     </div>
     <div class="copy"><span>© {new Date().getFullYear()} Protonics Tech Labs</span><a href="#main">Back to top</a></div>
   </footer>
 
-  <a class="wa" href={wa || '/contact#whatsapp'} aria-label={wa ? 'Chat with Protonics on WhatsApp' : 'WhatsApp (number pending)'} {...(wa ? { target: '_blank', rel: 'noopener' } : {})}>
+  <a class="wa" href={wa || '/contact#whatsapp'} {...(wa ? { target: '_blank', rel: 'noopener' } : {})}>
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 0 0 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .1-1.3c0-.1-.2-.2-.5-.3z"/></svg>
-    <span>Chat on WhatsApp</span>
+    <span class="wa-text">Chat on WhatsApp</span>{wa && <><span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></>}
   </a>
 
   <script>
     const root = document.documentElement;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Offline notice: shown while the browser has no connection (forms fail until it's back).
+    const offline = document.querySelector<HTMLElement>('[data-offline]')!;
+    const net = () => { offline.hidden = navigator.onLine; };
+    addEventListener('online', net); addEventListener('offline', net); net();
 
     // Theme toggle (follows the device until the visitor picks one)
     const dark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
@@ -209,16 +228,28 @@ const wa = waLink(WA_HELLO);
   .js .mark span { transform: scaleY(0.2); }
   .js .mark.in span { transform: none; }
   .foot { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px var(--gap); margin-top: 56px; padding: 0 8px; }
-  .foot div { display: grid; gap: 6px; align-content: start; }
-  .foot strong { font-weight: 500; margin-bottom: 4px; }
+  .foot > * { display: grid; gap: 6px; align-content: start; }
+  .foot ul { display: grid; gap: 6px; }
+  /* Real headings for the footer groups, looking exactly like the old bold labels. */
+  .foot-title { font-size: inherit; font-weight: 500; letter-spacing: normal; line-height: inherit; margin-bottom: 4px; }
+  .ext { width: 0.85em; height: 0.85em; margin-left: 3px; vertical-align: -0.05em; }
+  .bar-links, .bar-links li { display: contents; }
   .foot a { text-decoration: none; }
   .foot a:hover { text-decoration: underline; text-underline-offset: 3px; }
   .copy { margin-top: 48px; padding: 0 8px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--step-small); color: var(--muted); }
   @media (max-width: 900px) { .foot { grid-template-columns: 1fr 1fr; } }
 
+  .offline { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 70; max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 500; text-align: center; }
+  .offline[hidden] { display: none; }
   .wa { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 20px 0 16px; border-radius: 999px; background: var(--wa); color: var(--wa-ink); font-weight: 500; text-decoration: none; transition: transform 200ms var(--ease-out); }
   .wa:hover { transform: translateY(-3px); }
-  .wa svg { width: 26px; height: 26px; }
-  @media (max-width: 900px) { .wa span { display: none; } .wa { padding: 0 15px; } }
+  .wa svg:first-child { width: 26px; height: 26px; }
+  .wa .ext { width: 14px; height: 14px; margin-left: -4px; }
+  /* Icon-only on phones: the words stay for screen readers, so the name never changes. */
+  @media (max-width: 900px) {
+    .wa .wa-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .wa .ext { display: none; }
+    .wa { padding: 0 15px; }
+  }
   @media (prefers-reduced-motion: reduce) { .js .mark span { transform: none; } }
 </style>
