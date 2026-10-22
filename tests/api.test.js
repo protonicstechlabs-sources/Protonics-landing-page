@@ -1,18 +1,24 @@
 // The enquiry endpoint with Supabase, Turnstile and Resend replaced by fakes: checks what gets saved and emailed.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '../src/pages/api/enquiry';
+import { POST as emailCheck } from '../src/pages/api/email-check';
 
 const SVC = '10000000-0000-4000-8000-000000000001';
-let calls, human, resendOk;
+let calls, human, resendOk, dnsStatus, logCount;
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {
-  calls = []; human = true; resendOk = true;
+  calls = []; human = true; resendOk = true; dnsStatus = 0; logCount = 0;
   vi.stubGlobal('fetch', async (input, init = {}) => {
     const url = String(input instanceof Request ? input.url : input);
     const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : null;
     calls.push({ url, body });
     if (url.includes('turnstile')) return reply({ success: human });
+    if (url.includes('cloudflare-dns.com')) {
+      if (dnsStatus === 'down') throw new Error('dns down');
+      return reply({ Status: dnsStatus, Answer: dnsStatus ? [] : [{ type: 15, data: '10 mx.example.com.' }] });
+    }
+    if (url.includes('/rest/v1/security_log')) return new Response(null, { status: 200, headers: { 'content-range': `0-0/${logCount}` } });
     if (url.includes('/rpc/submit_enquiry')) return reply('20000000-0000-4000-8000-000000000001');
     if (url.includes('/rpc/founder_emails')) return reply(['f@promote.test', 'c@promote.test']);
     if (url.includes('/rest/v1/offerings')) return reply([{ name: 'Website development' }]);
@@ -171,5 +177,43 @@ describe('unsubscribe (launch-ready, phase 3)', () => {
     expect(sent[0].text).toMatch(/Don’t want emails like this\? Reply with “unsubscribe” and we’ll stop\./);
     expect(sent[1].headers).toBeUndefined();
     expect(sent[1].text).not.toMatch(/unsubscribe/i);
+  });
+});
+
+describe('email checks (Admin v2 FR-103)', () => {
+  const check = async (email) => {
+    const form = new FormData();
+    form.set('email', email);
+    const res = await emailCheck({ request: new Request('https://protonics.co.in/api/email-check', { method: 'POST', body: form }) });
+    return { status: res.status, out: await res.json() };
+  };
+  it('an enquiry from a disposable address is refused on the email field, and nothing is saved', async () => {
+    const { status, out } = await send({ email: 'someone@mailinator.com' });
+    expect([status, out]).toEqual([422, { errors: { email: 'This email address can’t receive mail. Please check it.' } }]);
+    expect(calls.some((c) => c.url.includes('submit_enquiry'))).toBe(false);
+  });
+  it('an enquiry from a domain that does not exist is refused', async () => {
+    dnsStatus = 3;
+    const { status, out } = await send({ email: 'meena@no-such-shop.example' });
+    expect(status).toBe(422);
+    expect(out.errors.email).toMatch(/can’t receive mail/);
+  });
+  it('if DNS is down the enquiry still goes through (fail open)', async () => {
+    dnsStatus = 'down';
+    const { status } = await send({ email: 'meena@another-shop.example' });
+    expect(status).toBe(200);
+  });
+  it('the live check gives a typo hint and the mail verdict', async () => {
+    expect(await check('ravi@gamil.com')).toEqual({ status: 200, out: { ok: true, hint: 'Did you mean gmail.com?' } });
+    // gmial.com is itself a known disposable domain: refused, with the same hint
+    expect((await check('ravi@gmial.com')).out).toEqual({ ok: false, error: 'This email address can’t receive mail. Please check it.', hint: 'Did you mean gmail.com?' });
+    dnsStatus = 3;
+    expect((await check('ravi@gone-shop.example')).out).toMatchObject({ ok: false, error: 'This email address can’t receive mail. Please check it.' });
+  });
+  it('the live check allows 20 per IP per 10 minutes, then answers 429 without asking DNS', async () => {
+    logCount = 20;
+    const { status } = await check('ravi@shop-three.example');
+    expect(status).toBe(429);
+    expect(calls.some((c) => c.url.includes('cloudflare-dns.com'))).toBe(false);
   });
 });

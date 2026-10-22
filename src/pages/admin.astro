@@ -1,4 +1,5 @@
 ---
+import Req from '../components/Req.astro';
 // Private admin portal (REQUIREMENTS §3, §14). Not linked from the public site; every rule is enforced by the
 // database (row-level security), so this page only decides what to show.
 import '../styles/global.css';
@@ -31,8 +32,9 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
           <h1>Protonics admin</h1>
           <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
           <form data-form="password" novalidate>
-            <div class="field"><label for="a-email">Email</label><input id="a-email" name="email" type="email" autocomplete="username" required></div>
-            <div class="field"><label for="a-pass">Password</label><input id="a-pass" name="password" type="password" autocomplete="current-password" required></div>
+            <p class="req-note">Fields marked * are required</p>
+            <div class="field"><label for="a-email">Email <Req /></label><input id="a-email" name="email" type="email" autocomplete="username" required></div>
+            <div class="field"><label for="a-pass">Password <Req /></label><input id="a-pass" name="password" type="password" autocomplete="current-password" required></div>
             <button class="btn" type="submit">Continue</button>
             <a class="link" href="/forgot-password?for=admin">Forgot password?</a>
           </form>
@@ -41,8 +43,9 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
           <h1>Check your email</h1>
           <p class="form-error" data-msg role="alert" tabindex="-1" hidden></p>
           <form data-form="code" novalidate>
+            <p class="req-note">Fields marked * are required</p>
             <p>We’ve emailed a sign-in link to <strong data-email></strong>. Open it within 10 minutes to finish signing in. If the email shows a code instead, enter it here.</p>
-            <div class="field"><label for="a-code">Code</label><input id="a-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
+            <div class="field"><label for="a-code">Code <Req /></label><input id="a-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
             <div class="row"><button class="btn" type="submit">Sign in</button><button class="btn btn--quiet" type="button" data-restart>Start again</button></div>
           </form>
         </div>

@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import jost from '../assets/fonts/jost-latin.woff2?url';
-import { orgSchema, site, WA_HELLO, waLink } from '../lib/site';
+import { orgSchema, site, supportGmail, supportMail, WA_HELLO, waLink } from '../lib/site';
 
 // schema: extra structured data for this page; noindex: keep sign-in and account pages out of search.
 interface Props { title?: string; description?: string; schema?: object[]; noindex?: boolean }
@@ -101,7 +101,7 @@ const wa = waLink(WA_HELLO);
       <nav aria-labelledby="f-contact"><h2 class="foot-title" id="f-contact">Contact</h2>
         <ul>
           <li><a href="/contact">Contact page</a></li>
-          {site.email && <li><a href={`mailto:${site.email}`}>{site.email}</a></li>}
+          {site.email && <li><a href={supportMail()}>{site.email}</a> <span aria-hidden="true">·</span> <a class="gmail" href={supportGmail()} target="_blank" rel="noopener">Open in Gmail<span class="sr-only"> (opens in a new tab)</span></a></li>}
           {wa && <li><a href={`tel:+${site.whatsapp}`}>{site.phone}</a></li>}
           {wa && <li><a href={wa} target="_blank" rel="noopener">WhatsApp<span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a></li>}
           {site.social.map((s) => <li><a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}

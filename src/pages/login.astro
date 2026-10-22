@@ -1,4 +1,5 @@
 ---
+import Req from '../components/Req.astro';
 // Customer login (REQUIREMENTS §9): Google (when switched on, D75), or email + password verified with an emailed code.
 // Login is only needed for waitlists and downloads.
 import Site from '../layouts/Site.astro';
@@ -32,25 +33,28 @@ const next = safeNext(Astro.url.searchParams.get('next'));
             <p class="or">or with email</p>
             </>}
             <form data-form="login" novalidate>
-              <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
-              <div class="field"><label for="l-pass">Password</label><input id="l-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>
+              <p class="req-note">Fields marked * are required</p>
+              <div class="field"><label for="l-email">Email <Req /></label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
+              <div class="field"><label for="l-pass">Password <Req /></label><input id="l-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>
               <div class="row"><button class="btn" type="submit">Log in</button><button class="text-btn" type="button" data-go="signup">New here? Sign up</button></div>
               <a class="link" href="/forgot-password">Forgot password?</a>
             </form>
           </div>
 
           <form data-view="signup" data-form="signup" novalidate hidden>
-            <div class="field"><label for="s-name">Your name</label><input id="s-name" name="name" autocomplete="name" required maxlength="80"></div>
-            <div class="field"><label for="s-email">Email</label><input id="s-email" name="email" type="email" autocomplete="email" required></div>
-            <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"><span class="help">At least 8 characters.</span></div>
+            <p class="req-note">Fields marked * are required</p>
+            <div class="field"><label for="s-name">Your name <Req /></label><input id="s-name" name="name" autocomplete="name" required maxlength="80"></div>
+            <div class="field"><label for="s-email">Email <Req /></label><input id="s-email" name="email" type="email" autocomplete="email" spellcheck="false" required></div>
+            <div class="field"><label for="s-pass">Password <Req /></label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"><span class="help">At least 8 characters.</span></div>
             <Consent id="s-consent" />
             <Consent id="s-adult" adult />
             <div class="row"><button class="btn" type="submit">Create account</button><button class="text-btn" type="button" data-go="start">I have an account</button></div>
           </form>
 
           <form data-view="otp" data-form="otp" novalidate hidden>
+            <p class="req-note">Fields marked * are required</p>
             <p>We’ve emailed a link to <strong data-email></strong>. Open it within 10 minutes to finish. If the email shows a code instead, enter it below.</p>
-            <div class="field"><label for="o-code">Code from the email</label><input id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
+            <div class="field"><label for="o-code">Code from the email <Req /></label><input id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
             <div class="row"><button class="btn" type="submit">Verify</button><button class="btn btn--quiet" type="button" data-resend>Send a new email</button></div>
           </form>
 
@@ -74,8 +78,11 @@ const next = safeNext(Astro.url.searchParams.get('next'));
 <script>
   import { arrived, sb } from '../scripts/auth';
   import { captchaFailed, captchaToken } from '../scripts/captcha';
+  import { checkEmail, emailHint } from '../scripts/email-hint';
   const root = document.querySelector<HTMLElement>('.auth');
   if (root && sb) {
+    const signupEmail = root.querySelector<HTMLInputElement>('#s-email');
+    if (signupEmail) emailHint(signupEmail);
     // Supabase's default email has a sign-in link, not a code (DECISIONS D67). The link comes back to /login; where the
     // visitor was heading is kept in this browser meanwhile, so the link itself stays a plain /login address.
     const NEXT_KEY = 'protonics-login-next';
@@ -176,6 +183,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
         }
         if (form.dataset.form === 'signup') {
           email = f.email.trim();
+          const checked = await checkEmail(email); // refuse addresses that can't receive mail (Admin v2 FR-103)
+          if (checked.ok === false) return fail(checked.error ?? 'Enter a valid email address.');
           remember();
           try { localStorage.setItem(CONSENT_KEY, 'signup'); } catch {}
           const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name, consent: true, adult: true }, ...back, captchaToken: await human() } });

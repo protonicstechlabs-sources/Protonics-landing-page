@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { site, WA_HELLO, waLink } from '../src/lib/site';
+import { site, supportGmail, supportMail, WA_HELLO, waLink } from '../src/lib/site';
 import { istToIso, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
 
 const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
@@ -170,5 +170,14 @@ describe('https only (launch-ready, phase 4)', () => {
     expect(httpsRedirect(new URL('https://protonics.test/contact'))).toBeNull();
     expect(httpsRedirect(new URL('http://localhost:4321/'))).toBeNull();
     expect(httpsRedirect(new URL('http://127.0.0.1:4321/'))).toBeNull();
+  });
+});
+
+describe('support email links (Admin v2 FR-102)', () => {
+  it('opens the email app with our address in To and a subject', () => {
+    expect(supportMail()).toBe(`mailto:${site.email}?subject=Support%20request`);
+  });
+  it('opens a Gmail compose window with the same address and subject', () => {
+    expect(supportGmail()).toBe(`https://mail.google.com/mail/?view=cm&to=${site.email}&su=Support%20request`);
   });
 });

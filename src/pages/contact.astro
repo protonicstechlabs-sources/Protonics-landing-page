@@ -1,6 +1,6 @@
 ---
 import Site from '../layouts/Site.astro';
-import { site, WA_HELLO, waLink } from '../lib/site';
+import { site, supportGmail, supportMail, WA_HELLO, waLink } from '../lib/site';
 const wa = waLink(WA_HELLO);
 const social = site.social.length > 0; // the Social tile shows once there are real links
 ---
@@ -21,7 +21,8 @@ const social = site.social.length > 0; // the Social tile shows once there are r
     </div>
     <div class={`tile ${social ? 'span-4' : 'span-6'}`} data-reveal style="--i:2">
       <h3>Email</h3>
-      <a class="link" href={`mailto:${site.email}`}>{site.email}</a>
+      <a class="link" href={supportMail()}>{site.email}</a>
+      <p><a class="gmail" href={supportGmail()} target="_blank" rel="noopener">Open in Gmail<span class="sr-only"> (opens in a new tab)</span></a></p>
     </div>
     {social && <div class="tile span-4" data-reveal style="--i:3">
       <h3>Social</h3>
