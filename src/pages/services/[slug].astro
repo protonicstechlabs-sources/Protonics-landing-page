@@ -1,5 +1,6 @@
 ---
 import Site from '../../layouts/Site.astro';
+import { breadcrumbSchema, serviceSchema } from '../../lib/site';
 import { catalog, track, work } from '../../lib/db';
 
 const { categories, offerings } = await catalog();
@@ -10,7 +11,7 @@ const related = (await work()).filter((p) => p.offering_id === o.id).slice(0, 3)
 const siblings = offerings.filter((x) => x.category_id === o.category_id && x.id !== o.id && x.kind === 'service').slice(0, 3);
 track(Astro.locals, 'view', o.id);
 ---
-<Site title={o.name} description={o.summary ?? undefined}>
+<Site title={o.name} description={o.summary ?? undefined} schema={[serviceSchema(Astro.url.origin, o, cat?.name), breadcrumbSchema(Astro.url.origin, [['Services', '/services'], [o.name, `/services/${o.slug}`]])]}>
   <header class="page-head">
     {cat && <a class="link back" href={`/services#${cat.slug}`}>{cat.name}</a>}
     <h1 data-reveal>{o.name}</h1>

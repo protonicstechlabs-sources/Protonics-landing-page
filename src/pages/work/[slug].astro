@@ -1,5 +1,6 @@
 ---
 import Site from '../../layouts/Site.astro';
+import { breadcrumbSchema } from '../../lib/site';
 import ReviewForm from '../../components/ReviewForm.astro';
 import { catalog, reviews, work } from '../../lib/db';
 import { stars } from '../../lib/stars';
@@ -12,7 +13,7 @@ const linked = offerings.find((o) => o.id === p.offering_id);
 const mine = approved.filter((r) => r.work_post_id === p.id);
 const labelName = { client: 'Client', verified: 'Verified user', public: 'Public' } as const;
 ---
-<Site title={p.title} description={p.body.slice(0, 160)}>
+<Site title={p.title} description={p.body.slice(0, 160)} schema={[breadcrumbSchema(Astro.url.origin, [['Our Work', '/work'], [p.title, `/work/${p.slug}`]])]}>
   <header class="page-head">
     <a class="link back" href="/work">Our work</a>
     <h1 data-reveal>{p.title}</h1>

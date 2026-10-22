@@ -6,6 +6,9 @@ const whatsapp = (env.WHATSAPP_NUMBER || '919150204390').replace(/\D/g, '');
 export const site = {
   name: 'Protonics Tech Labs',
   tagline: 'Helping businesses grow through technology.',
+  // As published in the legal pages (DECISIONS D77). Shown in the footer and on Contact.
+  owner: 'Sai Venkatesh Kumar Ganeshram',
+  place: 'Chennai, Tamil Nadu, India',
   email: env.BUSINESS_EMAIL || 'protonics.support@gmail.com',
   whatsapp,
   phone: `+${whatsapp.slice(0, 2)} ${whatsapp.slice(2, 7)} ${whatsapp.slice(7)}`, // shown as +91 91502 04390
@@ -15,6 +18,9 @@ export const site = {
   turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
   // "Continue with Google" shows only once Google sign-in is switched on in Supabase (DECISIONS D75).
   googleLogin: env.GOOGLE_LOGIN === 'on',
+  // Search Console and Bing Webmaster Tools verification codes (docs/GO-LIVE-ACCOUNTS.md). Empty: no tag.
+  googleVerification: env.GOOGLE_SITE_VERIFICATION || '',
+  bingVerification: env.BING_SITE_VERIFICATION || '',
 };
 
 export const WA_HELLO = 'Hi Protonics, I’d like to talk about a project.';
@@ -25,14 +31,33 @@ export const waLink = (text = '') =>
 // published Privacy Policy; the street address is given on request, so it isn't listed.
 export const orgSchema = (origin: string) => ({
   '@context': 'https://schema.org',
-  '@type': 'Organization',
+  '@type': ['Organization', 'ProfessionalService'], // a service-area business: no street address is published
   name: site.name,
   url: new URL('/', origin).href,
   slogan: site.tagline,
   email: site.email,
   telephone: site.phone,
   address: { '@type': 'PostalAddress', addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
-  areaServed: 'IN',
+  areaServed: [{ '@type': 'City', name: 'Chennai' }, { '@type': 'Country', name: 'India' }],
+});
+
+// Service pages (launch-ready, phase 5).
+export const serviceSchema = (origin: string, o: { name: string; summary: string | null; slug: string }, category?: string) => ({
+  '@context': 'https://schema.org',
+  '@type': 'Service',
+  name: o.name,
+  description: o.summary ?? undefined,
+  serviceType: category,
+  url: new URL(`/services/${o.slug}`, origin).href,
+  provider: { '@type': 'Organization', name: site.name, url: new URL('/', origin).href },
+  areaServed: { '@type': 'Country', name: 'India' },
+});
+
+// Where a page sits in the site: Home > section > page.
+export const breadcrumbSchema = (origin: string, trail: [string, string][]) => ({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [['Home', '/'], ...trail].map(([name, path], i) => ({ '@type': 'ListItem', position: i + 1, name, item: new URL(path, origin).href })),
 });
 
 // Search engines: the sitemap and robots.txt name whichever address serves the site (workers.dev now, the

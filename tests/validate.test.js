@@ -92,7 +92,7 @@ describe('search engines (audit 22 Oct)', () => {
   it('Organization structured data uses the one contact setting', async () => {
     const { orgSchema } = await import('../src/lib/site');
     expect(orgSchema('https://example.test')).toMatchObject({
-      '@type': 'Organization', name: 'Protonics Tech Labs', url: 'https://example.test/',
+      '@type': ['Organization', 'ProfessionalService'], name: 'Protonics Tech Labs', url: 'https://example.test/',
       email: 'protonics.support@gmail.com', telephone: '+91 91502 04390',
       address: { addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
     });
@@ -135,5 +135,40 @@ describe('missing fields (audit 22 Oct)', () => {
     expect(enq).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', phone: 'Enter a phone number with 7 to 20 digits.' });
     expect(rev).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', body: 'Please write a few words.' });
     expect(JSON.stringify([enq, rev])).not.toMatch(/Invalid input/);
+  });
+});
+
+describe('structured data and verification (launch-ready, phase 5)', () => {
+  it('a service area business: Chennai and the rest of India, no street address', async () => {
+    const { orgSchema } = await import('../src/lib/site');
+    const o = orgSchema('https://example.test');
+    expect(o.areaServed).toEqual([{ '@type': 'City', name: 'Chennai' }, { '@type': 'Country', name: 'India' }]);
+    expect(o.address.streetAddress).toBeUndefined();
+  });
+  it('service pages describe the service and their place in the site', async () => {
+    const { serviceSchema, breadcrumbSchema } = await import('../src/lib/site');
+    expect(serviceSchema('https://example.test', { name: 'Logo design', summary: 'A logo.', slug: 'logo-design' }, 'Design')).toMatchObject({
+      '@type': 'Service', name: 'Logo design', description: 'A logo.', serviceType: 'Design', url: 'https://example.test/services/logo-design',
+      provider: { '@type': 'Organization', name: 'Protonics Tech Labs', url: 'https://example.test/' },
+    });
+    expect(breadcrumbSchema('https://example.test', [['Services', '/services'], ['Logo design', '/services/logo-design']]).itemListElement).toEqual([
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://example.test/' },
+      { '@type': 'ListItem', position: 2, name: 'Services', item: 'https://example.test/services' },
+      { '@type': 'ListItem', position: 3, name: 'Logo design', item: 'https://example.test/services/logo-design' },
+    ]);
+  });
+  it('search console codes come from env variables, empty until set', async () => {
+    const { site } = await import('../src/lib/site');
+    expect([site.googleVerification, site.bingVerification]).toEqual(['', '']);
+  });
+});
+
+describe('https only (launch-ready, phase 4)', () => {
+  it('a plain-http request is sent to https, except on this computer', async () => {
+    const { httpsRedirect } = await import('../src/lib/server');
+    expect(httpsRedirect(new URL('http://protonics.test/contact?x=1'))).toBe('https://protonics.test/contact?x=1');
+    expect(httpsRedirect(new URL('https://protonics.test/contact'))).toBeNull();
+    expect(httpsRedirect(new URL('http://localhost:4321/'))).toBeNull();
+    expect(httpsRedirect(new URL('http://127.0.0.1:4321/'))).toBeNull();
   });
 });
