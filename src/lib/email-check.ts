@@ -76,9 +76,10 @@ function distance(a: string, b: string) { // edit distance where swapping two ne
   return d[a.length][b.length];
 }
 
-export function typoHint(email: string) {
-  const domain = email.trim().slice(email.lastIndexOf('@') + 1).toLowerCase();
-  if (!domain || COMMON.includes(domain)) return '';
+export function typoHint(raw: string) {
+  const email = raw.trim(), at = email.lastIndexOf('@');
+  const domain = email.slice(at + 1).toLowerCase();
+  if (at < 1 || !domain || COMMON.includes(domain)) return '';
   const best = COMMON.map((c) => [c, distance(domain, c)] as const).sort((x, y) => x[1] - y[1])[0];
   return best[1] <= (domain.length >= 8 ? 2 : 1) ? `Did you mean ${best[0]}?` : '';
 }

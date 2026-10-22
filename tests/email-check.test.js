@@ -76,5 +76,7 @@ describe('email check (Admin v2 FR-103)', () => {
     expect(typoHint('ravi@gmail.com')).toBe('');
     expect(typoHint('ravi@protonics.co.in')).toBe('');
     expect(typoHint('ravi@zoho.com')).toBe('');
+    expect(typoHint('  ravi@gmial.com ')).toBe('Did you mean gmail.com?'); // spaces around the address
+    expect(typoHint('gmial.com')).toBe(''); // no @ yet: nothing to suggest
   });
 });
