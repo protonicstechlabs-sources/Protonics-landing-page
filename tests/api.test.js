@@ -151,3 +151,25 @@ describe('email queue and scheduled jobs', () => {
     expect(calls.find((c) => c.url.includes('retention_tick')).body).toEqual({}); // live or dry run is the database's setting
   });
 });
+
+describe('unsubscribe (launch-ready, phase 3)', () => {
+  it('review requests carry List-Unsubscribe and say how to stop them; receipts do not', async () => {
+    const { sendQueue } = await import('../src/lib/cron');
+    const sent = [];
+    vi.stubGlobal('fetch', async (input, init = {}) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/rpc/next_emails')) return reply([
+        { id: 1, to_email: 'a@example.com', subject: 'How did we do?', body: 'Hi', kind: 'review_request' },
+        { id: 2, to_email: 'b@example.com', subject: 'Payment received', body: 'Hi', kind: 'billing' },
+      ]);
+      if (url.includes('/rpc/mark_email')) return reply(null);
+      if (url.includes('api.resend.com')) { sent.push(JSON.parse(init.body)); return reply({ id: 'x' }); }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    await sendQueue(5);
+    expect(sent[0].headers).toEqual({ 'List-Unsubscribe': '<mailto:protonics.support@gmail.com?subject=Unsubscribe>' });
+    expect(sent[0].text).toMatch(/Don’t want emails like this\? Reply with “unsubscribe” and we’ll stop\./);
+    expect(sent[1].headers).toBeUndefined();
+    expect(sent[1].text).not.toMatch(/unsubscribe/i);
+  });
+});

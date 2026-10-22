@@ -1,5 +1,6 @@
 ---
 import Site from '../../layouts/Site.astro';
+import { breadcrumbSchema } from '../../lib/site';
 import { catalog, hasFiles, track } from '../../lib/db';
 
 const { offerings } = await catalog();
@@ -14,7 +15,7 @@ const action = p.action === 'download' && !downloadsOpen ? 'waitlist' : p.action
 const ist = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'long', timeStyle: 'short' }) + ' IST';
 const types = { hardware: 'Hardware', software: 'Software', integrated: 'Hardware + software' } as const;
 ---
-<Site title={p.name} description={p.summary ?? undefined}>
+<Site title={p.name} description={p.summary ?? undefined} schema={[breadcrumbSchema(Astro.url.origin, [['Products', '/products'], [p.name, `/products/${p.slug}`]])]}>
   <header class="page-head">
     <a class="link back" href="/products">Products</a>
     <h1 data-reveal>{p.name}</h1>

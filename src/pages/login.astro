@@ -7,7 +7,7 @@ import { site } from '../lib/site';
 import { safeNext } from '../lib/validate';
 const next = safeNext(Astro.url.searchParams.get('next'));
 ---
-<Site title="Log in">
+<Site title="Log in" description="Log in or sign up to join product waitlists and download products. Enquiries and reviews need no account." noindex>
   <div class="board top">
     <div class="intro span-5">
       <h1 data-reveal>Log in or sign up</h1>
@@ -34,7 +34,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
             <form data-form="login" novalidate>
               <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
               <div class="field"><label for="l-pass">Password</label><input id="l-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>
-              <div class="row"><button class="btn" type="submit">Log in</button><button class="btn btn--quiet" type="button" data-go="signup">New here? Sign up</button></div>
+              <div class="row"><button class="btn" type="submit">Log in</button><button class="text-btn" type="button" data-go="signup">New here? Sign up</button></div>
               <a class="link" href="/forgot-password">Forgot password?</a>
             </form>
           </div>
@@ -45,7 +45,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
             <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"><span class="help">At least 8 characters.</span></div>
             <Consent id="s-consent" />
             <Consent id="s-adult" adult />
-            <div class="row"><button class="btn" type="submit">Create account</button><button class="btn btn--quiet" type="button" data-go="start">I have an account</button></div>
+            <div class="row"><button class="btn" type="submit">Create account</button><button class="text-btn" type="button" data-go="start">I have an account</button></div>
           </form>
 
           <form data-view="otp" data-form="otp" novalidate hidden>
@@ -221,4 +221,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
   .google svg { width: 20px; height: 20px; }
   .or { color: var(--muted); text-align: center; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  /* Secondary choices are text, so the main button is the one obvious action (launch-ready, phase 6). */
+  .text-btn { min-height: 44px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+  .text-btn:hover { text-decoration-thickness: 2px; }
 </style>

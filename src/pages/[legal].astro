@@ -4,16 +4,16 @@
 import Site from '../layouts/Site.astro';
 
 const pages = {
-  privacy: { title: 'Privacy Policy', file: 'privacy' },
-  terms: { title: 'Terms', file: 'terms' },
-  refunds: { title: 'Refund and Cancellation Policy', file: 'refunds' },
+  privacy: { title: 'Privacy Policy', file: 'privacy', description: 'How Protonics Tech Labs collects, uses and protects personal data, and how to use your rights.' },
+  terms: { title: 'Terms', file: 'terms', description: 'The terms for using the Protonics Tech Labs website.' },
+  refunds: { title: 'Refund and Cancellation Policy', file: 'refunds', description: 'Staged payments, the trial, cancellations and refunds for Protonics Tech Labs projects.' },
 } as const;
 const page = pages[Astro.params.legal as keyof typeof pages];
 if (!page) return Astro.rewrite('/404');
 const texts = import.meta.glob<{ Content: any }>('../content/legal/*.md', { eager: true });
 const { Content } = texts[`../content/legal/${page.file}.md`];
 ---
-<Site title={page.title}>
+<Site title={page.title} description={page.description}>
   <div class="board">
     <article class="span-8 legal"><Content /></article>
   </div>
