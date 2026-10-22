@@ -33,7 +33,7 @@ describe('enquiry form', () => {
 
 describe('enquiry form v2 (Admin v2 Slice 2)', () => {
   it('needs requirements', () => {
-    expect(parseEnquiry(fd({ ...base, requirements: '  ' })).errors.requirements).toBe('Please describe what you need.');
+    expect(parseEnquiry(fd({ ...base, requirements: '  ' })).errors.requirements).toBe('Please list your requirements.');
   });
   it('needs both a date and a time, with no time-window alternative', () => {
     const { meeting_time, ...noTime } = base;

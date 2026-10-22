@@ -176,7 +176,7 @@ const wa = waLink();
         ['Requirements', value('requirements'), '#f-req'], ['Urgent', $('#f-urgent').checked ? 'Yes' : 'No', '#f-urgent']]],
       ['Meeting', [['Meeting type', type.closest('label')!.textContent!.trim(), '[name="meeting_type"]:checked'],
         ['When', meetingRange(istToIso(`${date.value}T${time.value}`)), '#f-date'],
-        ...(kind() === 'in_person' ? [['Short call first', meetingRange(istToIso(`${cdate.value}T${ctime.value}`)), '#f-cdate'] as [string, string, string]] : []),
+        ...(kind() === 'in_person' ? [['Short call', meetingRange(istToIso(`${cdate.value}T${ctime.value}`)), '#f-cdate'] as [string, string, string]] : []),
         ['How you heard about us', value('referral'), '#f-ref']]],
     ];
     list.replaceChildren(...rows.map(([title, items]) => {

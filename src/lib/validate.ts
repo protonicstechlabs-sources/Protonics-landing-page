@@ -28,7 +28,7 @@ export const enquirySchema = z.object({
   phone: z.string().trim().regex(/^[0-9+()\s-]{7,20}$/, 'Enter a phone number with 7 to 20 digits.'),
   offering_ids: z.array(z.string().uuid('Please choose services from the list.')).max(30).default([]),
   description: text(4000).optional().default(''),
-  requirements: text(4000).min(1, 'Please describe what you need.'),
+  requirements: text(4000).min(1, 'Please list your requirements.'),
   meeting_type: z.enum(['call', 'online', 'in_person'], { message: 'Choose a call, an online meeting or an in-person meeting.' }),
   meeting_date: z.string().optional().default(''),
   meeting_time: z.string().optional().default(''),
@@ -111,7 +111,7 @@ export function enquiryEmails(e: { name: string; business: string; email: string
   meeting_type: 'call' | 'online' | 'in_person'; preferred_at: string; call_slot_at: string }, services: string[]) {
   const kind = { call: 'Call', online: 'Online meeting', in_person: 'In person (Chennai)' }[e.meeting_type];
   const meeting = `${kind}, ${meetingRange(e.preferred_at)}`;
-  const call = e.call_slot_at ? `Short call to confirm the place and time: ${meetingRange(e.call_slot_at)}.` : '';
+  const call = e.call_slot_at ? `Short call to confirm the location and time: ${meetingRange(e.call_slot_at)}.` : '';
   return {
     thanks: {
       subject: 'Thanks for contacting Protonics Tech Labs',

@@ -76,7 +76,7 @@ export async function sendEmail(to: string | string[], subject: string, text: st
 export const dbMessage = (msg = '') =>
   msg.includes('rate_limited') ? 'Too many submissions from your network. Please try again in an hour.'
   : msg.includes('too_soon') ? 'That time is too soon. Calls and online meetings need 24 hours’ notice, in-person meetings 36 hours.'
-  : msg.includes('requirements_required') ? 'Please describe what you need.'
+  : msg.includes('requirements_required') ? 'Please list your requirements.'
   : msg.includes('time_required') ? 'Choose a date and a time.'
   : msg.includes('call_slot_required') ? 'Choose a date and a time for the short call.'
   : msg.includes('call_after_meeting') ? 'The call needs to be before the meeting.'

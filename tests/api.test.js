@@ -72,7 +72,7 @@ describe('enquiry endpoint', () => {
   it('the thank-you email shows the meeting as a slot, and the short call for in person', async () => {
     const { emails } = await send({ meeting_type: 'in_person', call_date: '2030-03-07', call_time: '11:00' });
     expect(emails[0].text).toMatch(/Your preferred meeting: In person \(Chennai\), Fri 8 Mar, 3:00 PM – 3:30 PM IST\./);
-    expect(emails[0].text).toMatch(/Short call to confirm the place and time: Thu 7 Mar, 11:00 AM – 11:30 AM IST\./);
+    expect(emails[0].text).toMatch(/Short call to confirm the location and time: Thu 7 Mar, 11:00 AM – 11:30 AM IST\./);
   });
   it('online meetings are named in the emails', async () => {
     const { emails } = await send({ meeting_type: 'online', urgent: 'on' });
