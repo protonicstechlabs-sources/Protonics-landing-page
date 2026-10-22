@@ -44,7 +44,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           <form data-view="signup" data-form="signup" novalidate hidden>
             <p class="req-note">Fields marked * are required</p>
             <div class="field"><label for="s-name">Your name <Req /></label><input id="s-name" name="name" autocomplete="name" required maxlength="80"></div>
-            <div class="field"><label for="s-email">Email <Req /></label><input id="s-email" name="email" type="email" autocomplete="email" required></div>
+            <div class="field"><label for="s-email">Email <Req /></label><input id="s-email" name="email" type="email" autocomplete="email" spellcheck="false" required></div>
             <div class="field"><label for="s-pass">Password <Req /></label><input id="s-pass" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"><span class="help">At least 8 characters.</span></div>
             <Consent id="s-consent" />
             <Consent id="s-adult" adult />

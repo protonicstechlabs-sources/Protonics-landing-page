@@ -13,7 +13,7 @@ const { workPostId = '', offeringId = '' } = Astro.props;
   <fieldset>
     <legend>Write a review</legend>
     <div class="field"><label for="r-name">Your name <Req /> <span class="req">(shown with your review)</span></label><input id="r-name" name="name" autocomplete="name" required maxlength="80"></div>
-    <div class="field"><label for="r-email">Email <Req /> <span class="req">(kept private)</span></label><input id="r-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+    <div class="field"><label for="r-email">Email <Req /> <span class="req">(kept private)</span></label><input id="r-email" name="email" type="email" autocomplete="email" spellcheck="false" required maxlength="254"></div>
     <div class="field field--full">
       <span class="label" id="r-stars">Rating <Req /></span>
       <div class="stars" role="radiogroup" aria-labelledby="r-stars">
