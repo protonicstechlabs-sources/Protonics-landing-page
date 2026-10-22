@@ -1,5 +1,7 @@
 // Form parsing shared by the API routes. Pure, so it is unit-tested without a server.
 import { z } from 'astro/zod';
+import { istToIso, meetingRange } from './meeting';
+export { istToIso, meetingRange };
 
 const text = (max: number) => z.string().trim().max(max);
 const email = z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'Enter a valid email address.');
@@ -7,10 +9,17 @@ const email = z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.
 // The unticked-by-default "I agree to the Privacy Policy" box (DECISIONS D70). A browser sends "on" only when ticked.
 const consent = z.literal('on', { message: 'Please tick to agree to the Privacy Policy.' }).transform(() => true);
 
-// The form's datetime-local value has no time zone; Protonics schedules in IST (REQUIREMENTS §11).
-export const istToIso = (local: string) => (local ? new Date(`${local}:00+05:30`).toISOString() : '');
 
-export const NOTICE_HOURS = { call: 24, in_person: 36 } as const;
+export const NOTICE_HOURS = { call: 24, online: 24, in_person: 36 } as const;
+const NOTICE_TEXT = {
+  call: 'Calls and online meetings need at least 24 hours’ notice.',
+  online: 'Calls and online meetings need at least 24 hours’ notice.',
+  in_person: 'In-person meetings need at least 36 hours’ notice.',
+};
+
+// One exact date and time from the pickers (Admin v2 FR-202): "2026-11-02" + "10:00", read as IST.
+const DAY = /^\d{4}-\d{2}-\d{2}$/, TIME = /^\d{2}:\d{2}$/;
+const picked = (date = '', time = '') => (DAY.test(date) && TIME.test(time) ? Date.parse(istToIso(`${date}T${time}`)) : NaN);
 
 export const enquirySchema = z.object({
   name: text(120).min(1, 'Please enter your name.'),
@@ -19,30 +28,31 @@ export const enquirySchema = z.object({
   phone: z.string().trim().regex(/^[0-9+()\s-]{7,20}$/, 'Enter a phone number with 7 to 20 digits.'),
   offering_ids: z.array(z.string().uuid('Please choose services from the list.')).max(30).default([]),
   description: text(4000).optional().default(''),
-  meeting_type: z.enum(['call', 'in_person'], { message: 'Choose a call or an in-person meeting.' }),
-  preferred_at: z.string().optional().default(''),
-  flexible_window: text(200).optional().default(''),
+  requirements: text(4000).min(1, 'Please describe what you need.'),
+  meeting_type: z.enum(['call', 'online', 'in_person'], { message: 'Choose a call, an online meeting or an in-person meeting.' }),
+  meeting_date: z.string().optional().default(''),
+  meeting_time: z.string().optional().default(''),
+  call_date: z.string().optional().default(''),
+  call_time: z.string().optional().default(''),
   referral: text(200).optional().default(''),
   urgent: z.preprocess((v) => v === 'on' || v === 'true' || v === true, z.boolean()).default(false),
   consent,
 }).superRefine((v, ctx) => {
-  if (!v.preferred_at && !v.flexible_window) {
-    ctx.addIssue({ code: 'custom', path: ['flexible_window'], message: 'Pick a time, or tell us when generally suits you.' });
-  }
-  if (v.preferred_at) {
-    const at = Date.parse(istToIso(v.preferred_at));
-    const hours = NOTICE_HOURS[v.meeting_type];
-    if (Number.isNaN(at)) ctx.addIssue({ code: 'custom', path: ['preferred_at'], message: 'Enter a valid date and time.' });
-    else if (at < Date.now() + hours * 3600e3) {
-      ctx.addIssue({
-        code: 'custom', path: ['preferred_at'],
-        message: v.meeting_type === 'in_person'
-          ? 'In-person meetings need at least 36 hours’ notice.'
-          : 'Calls need at least 24 hours’ notice.',
-      });
-    }
-  }
-});
+  const at = picked(v.meeting_date, v.meeting_time);
+  if (Number.isNaN(at)) ctx.addIssue({ code: 'custom', path: ['meeting_date'], message: 'Choose a date and a time.' });
+  else if (at < Date.now() + NOTICE_HOURS[v.meeting_type] * 3600e3) ctx.addIssue({ code: 'custom', path: ['meeting_date'], message: NOTICE_TEXT[v.meeting_type] });
+  if (v.meeting_type !== 'in_person') return;
+  // In person: a short call first to confirm the place and time (FR-203).
+  const call = picked(v.call_date, v.call_time);
+  if (Number.isNaN(call)) ctx.addIssue({ code: 'custom', path: ['call_date'], message: 'Choose a date and a time for the short call.' });
+  else if (call < Date.now() + 24 * 3600e3) ctx.addIssue({ code: 'custom', path: ['call_date'], message: 'The call needs at least 24 hours’ notice.' });
+  else if (!Number.isNaN(at) && call >= at) ctx.addIssue({ code: 'custom', path: ['call_date'], message: 'The call needs to be before the meeting.' });
+}).transform(({ meeting_date, meeting_time, call_date, call_time, ...v }) => ({
+  ...v,
+  preferred_at: istToIso(`${meeting_date}T${meeting_time}`),
+  call_slot_at: v.meeting_type === 'in_person' ? istToIso(`${call_date}T${call_time}`) : '',
+}));
+
 
 export const reviewSchema = z.object({
   name: text(80).min(1, 'Please enter your name.'),
@@ -61,16 +71,14 @@ export const privacyRequestSchema = z.object({
 });
 
 // A field left out of the request counts as empty, so it gets the same plain message as an empty one.
-const BLANK = { name: '', email: '', phone: '' };
+const BLANK = { name: '', email: '', phone: '', requirements: '' };
 
 export function parseEnquiry(form: FormData) {
   const r = enquirySchema.safeParse({
     ...BLANK, ...Object.fromEntries(form),
     offering_ids: form.getAll('offering_ids').map(String),
   });
-  return r.success
-    ? { ok: true as const, data: { ...r.data, preferred_at: istToIso(r.data.preferred_at) } }
-    : { ok: false as const, errors: fieldErrors(r.error) };
+  return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
 }
 
 export function parseReview(form: FormData) {
@@ -99,22 +107,22 @@ function fieldErrors(e: z.ZodError) {
 export const safeNext = (next: string | null) => (next && /^\/(?!\/)[^\s\\]*$/.test(next) ? next : '/');
 
 // Email wording for an enquiry. Pure so tests can read it.
-export function enquiryEmails(e: { name: string; business: string; email: string; phone: string; description: string;
-  meeting_type: 'call' | 'in_person'; preferred_at: string; flexible_window: string }, services: string[]) {
-  const when = e.preferred_at
-    ? new Date(e.preferred_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) + ' IST'
-    : e.flexible_window;
-  const meeting = `${e.meeting_type === 'in_person' ? 'In person (Chennai)' : 'Call'}, ${when}`;
+export function enquiryEmails(e: { name: string; business: string; email: string; phone: string; description: string; requirements: string;
+  meeting_type: 'call' | 'online' | 'in_person'; preferred_at: string; call_slot_at: string }, services: string[]) {
+  const kind = { call: 'Call', online: 'Online meeting', in_person: 'In person (Chennai)' }[e.meeting_type];
+  const meeting = `${kind}, ${meetingRange(e.preferred_at)}`;
+  const call = e.call_slot_at ? `Short call to confirm the place and time: ${meetingRange(e.call_slot_at)}.` : '';
   return {
     thanks: {
       subject: 'Thanks for contacting Protonics Tech Labs',
       text: `Hi ${e.name},\n\nThank you for reaching out to Protonics Tech Labs. We've received your request and will review it, then contact you.\n\n`
-        + `Your preferred meeting: ${meeting}. We confirm meeting times with you personally.\n\nProtonics Tech Labs`,
+        + `Your preferred meeting: ${meeting}.${call ? `\n${call}` : ''}\nWe confirm meeting times with you personally.\n\nProtonics Tech Labs`,
     },
     urgent: {
       subject: `URGENT enquiry from ${e.name}${e.business ? ` (${e.business})` : ''}`,
       text: [`Name: ${e.name}`, `Business: ${e.business || '-'}`, `Email: ${e.email}`, `Phone: ${e.phone}`,
-        `Services: ${services.join(', ') || '-'}`, `Meeting: ${meeting}`, '', e.description || '(no description)', '',
+        `Services: ${services.join(', ') || '-'}`, `Meeting: ${meeting}`, ...(call ? [call] : []), '',
+        'Requirements:', e.requirements, '', 'The problem:', e.description || '(not given)', '',
         'Open /admin to see all enquiries.'].join('\n'),
     },
   };

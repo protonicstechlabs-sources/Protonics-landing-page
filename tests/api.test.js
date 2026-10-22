@@ -30,7 +30,8 @@ beforeEach(() => {
 async function send(fields) {
   const form = new FormData();
   const all = { name: 'Meena', email: 'meena@example.com', phone: '+91 98765 43210', meeting_type: 'call',
-    flexible_window: 'weekday evenings', offering_ids: SVC, consent: 'on', 'cf-turnstile-response': 'token', ...fields };
+    requirements: 'Online orders for the cafe', meeting_date: '2030-03-08', meeting_time: '15:00',
+    offering_ids: SVC, consent: 'on', 'cf-turnstile-response': 'token', ...fields };
   for (const [k, v] of Object.entries(all)) form.append(k, v);
   const pending = [];
   const res = await POST({ request: new Request('https://protonics.co.in/api/enquiry', { method: 'POST', body: form }),
@@ -59,6 +60,23 @@ describe('enquiry endpoint', () => {
     expect(emails[1].subject).toMatch(/^URGENT enquiry from Meena/);
     expect(emails[1].text).toMatch(/Website development/);
     expect(emails[1].text).toMatch(/booking bot stopped replying/);
+    expect(emails[1].text).toMatch(/Requirements:\nOnline orders for the cafe/);
+    expect(emails[1].text).toMatch(/Meeting: Call, Fri 8 Mar, 3:00 PM – 3:30 PM IST/);
+  });
+  it('the database gets the exact time in UTC and the requirements (Admin v2 Slice 2)', async () => {
+    await send({ meeting_type: 'in_person', call_date: '2030-03-07', call_time: '11:00' });
+    expect(calls.find((c) => c.url.includes('submit_enquiry')).body.p).toMatchObject({
+      requirements: 'Online orders for the cafe', meeting_type: 'in_person',
+      preferred_at: '2030-03-08T09:30:00.000Z', call_slot_at: '2030-03-07T05:30:00.000Z' });
+  });
+  it('the thank-you email shows the meeting as a slot, and the short call for in person', async () => {
+    const { emails } = await send({ meeting_type: 'in_person', call_date: '2030-03-07', call_time: '11:00' });
+    expect(emails[0].text).toMatch(/Your preferred meeting: In person \(Chennai\), Fri 8 Mar, 3:00 PM – 3:30 PM IST\./);
+    expect(emails[0].text).toMatch(/Short call to confirm the place and time: Thu 7 Mar, 11:00 AM – 11:30 AM IST\./);
+  });
+  it('online meetings are named in the emails', async () => {
+    const { emails } = await send({ meeting_type: 'online', urgent: 'on' });
+    expect(emails[1].text).toMatch(/Meeting: Online meeting, Fri 8 Mar/);
   });
   it('a failed captcha saves nothing and sends nothing', async () => {
     human = false;
