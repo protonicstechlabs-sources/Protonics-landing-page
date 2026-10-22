@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { site, supportGmail, supportMail, WA_HELLO, waLink } from '../src/lib/site';
-import { istToIso, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
+import { istToIso, meetingRange, parseEnquiry, parsePrivacyRequest, parseReview, safeNext } from '../src/lib/validate';
 
 const fd = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) [].concat(v).forEach((x) => f.append(k, x)); return f; };
-const ist = (hoursAhead) => {
-  // datetime-local string in IST, hoursAhead from now
-  const d = new Date(Date.now() + hoursAhead * 3600e3 + 5.5 * 3600e3);
-  return d.toISOString().slice(0, 16);
+// The form's date and time pickers, in IST, hoursAhead from now (rounded down to the minute).
+const when = (hoursAhead) => {
+  const d = new Date(Date.now() + hoursAhead * 3600e3 + 5.5 * 3600e3).toISOString();
+  return { date: d.slice(0, 10), time: d.slice(11, 16) };
 };
-const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', flexible_window: 'evenings', consent: 'on' };
+const meet = (h) => ({ meeting_date: when(h).date, meeting_time: when(h).time });
+const call = (h) => ({ call_date: when(h).date, call_time: when(h).time });
+const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', requirements: 'A booking bot on WhatsApp',
+  ...meet(48), consent: 'on' };
 
 describe('enquiry form', () => {
   it('accepts a valid enquiry with several services', () => {
@@ -17,22 +20,56 @@ describe('enquiry form', () => {
     expect(r.ok).toBe(true);
     expect(r.data.offering_ids).toHaveLength(2);
     expect(r.data.email).toBe('meena@example.com');
+    expect(r.data.requirements).toBe('A booking bot on WhatsApp');
   });
   it('needs a name, a valid email and phone', () => {
     const r = parseEnquiry(fd({ ...base, name: ' ', email: 'x', phone: '12' }));
     expect(Object.keys(r.errors).sort()).toEqual(['email', 'name', 'phone']);
   });
-  it('needs a time or a flexible window', () => {
-    expect(parseEnquiry(fd({ ...base, flexible_window: '' })).errors.flexible_window).toBeTruthy();
-  });
-  it('enforces 24h notice for calls and 36h for in-person', () => {
-    expect(parseEnquiry(fd({ ...base, preferred_at: ist(20) })).errors.preferred_at).toMatch(/24 hours/);
-    expect(parseEnquiry(fd({ ...base, preferred_at: ist(30) })).ok).toBe(true);
-    expect(parseEnquiry(fd({ ...base, meeting_type: 'in_person', preferred_at: ist(30) })).errors.preferred_at).toMatch(/36 hours/);
-    expect(parseEnquiry(fd({ ...base, meeting_type: 'in_person', preferred_at: ist(40) })).ok).toBe(true);
-  });
   it('reads the picked time as IST', () => {
     expect(istToIso('2026-11-02T10:00')).toBe('2026-11-02T04:30:00.000Z');
+  });
+});
+
+describe('enquiry form v2 (Admin v2 Slice 2)', () => {
+  it('needs requirements', () => {
+    expect(parseEnquiry(fd({ ...base, requirements: '  ' })).errors.requirements).toBe('Please list your requirements.');
+  });
+  it('needs both a date and a time, with no time-window alternative', () => {
+    const { meeting_time, ...noTime } = base;
+    expect(parseEnquiry(fd(noTime)).errors.meeting_date).toBe('Choose a date and a time.');
+    expect(parseEnquiry(fd({ ...noTime, flexible_window: 'evenings' })).errors.meeting_date).toBe('Choose a date and a time.');
+    expect(parseEnquiry(fd({ ...base, meeting_date: '24-10-2026' })).errors.meeting_date).toBe('Choose a date and a time.');
+  });
+  it('sends the exact time to the database as UTC, and drops the old time window', () => {
+    const later = parseEnquiry(fd({ ...base, meeting_date: '2030-11-02', meeting_time: '10:00', flexible_window: 'x' }));
+    expect(later.data.preferred_at).toBe('2030-11-02T04:30:00.000Z');
+    expect(later.data.flexible_window).toBeUndefined();
+  });
+  it('calls and online meetings need 24 hours notice, in person 36 hours', () => {
+    expect(parseEnquiry(fd({ ...base, ...meet(20) })).errors.meeting_date).toMatch(/24 hours/);
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'online', ...meet(20) })).errors.meeting_date).toMatch(/24 hours/);
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'online', ...meet(30) })).ok).toBe(true);
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'in_person', ...meet(30), ...call(25) })).errors.meeting_date).toMatch(/36 hours/);
+  });
+  it('in person needs a short call first: at least 24 hours away and before the meeting', () => {
+    const p = { ...base, meeting_type: 'in_person', ...meet(72) };
+    expect(parseEnquiry(fd(p)).errors.call_date).toBe('Choose a date and a time for the short call.');
+    expect(parseEnquiry(fd({ ...p, ...call(20) })).errors.call_date).toMatch(/24 hours/);
+    expect(parseEnquiry(fd({ ...p, ...call(80) })).errors.call_date).toBe('The call needs to be before the meeting.');
+    const ok = parseEnquiry(fd({ ...p, ...call(30) }));
+    expect(ok.ok).toBe(true);
+    expect(ok.data.call_slot_at).toMatch(/Z$/);
+  });
+  it('a call slot sent with a call or online meeting is dropped', () => {
+    expect(parseEnquiry(fd({ ...base, ...call(30) })).data.call_slot_at).toBe('');
+  });
+  it('rejects unknown meeting types', () => {
+    expect(parseEnquiry(fd({ ...base, meeting_type: 'video' })).errors.meeting_type).toBeTruthy();
+  });
+  it('shows a meeting as a 30-minute range in IST', () => {
+    expect(meetingRange('2026-10-24T09:30:00.000Z')).toBe('Sat 24 Oct, 3:00 PM – 3:30 PM IST');
+    expect(meetingRange('2026-10-24T18:15:00.000Z')).toBe('Sat 24 Oct, 11:45 PM – Sun 25 Oct, 12:15 AM IST');
   });
 });
 

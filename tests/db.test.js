@@ -1000,3 +1000,42 @@ describe('launch decisions (D79–D80)', () => {
     expect((await Q(`select count(*)::int n from logins where user_id = $1`, [KID])).rows[0].n).toBe(0);
   });
 });
+
+describe('enquiry form v2 (Admin v2 Slice 2, migration 0010)', () => {
+  const h = (n) => new Date(Date.now() + n * 3600e3).toISOString();
+  const v2 = (extra = {}) => enquiry({ flexible_window: '', requirements: 'A WhatsApp bot for table bookings', preferred_at: h(48), ...extra });
+  const row = async (id) => (await db.query(`select requirements, call_slot_at, meeting_type, preferred_at from enquiries where id = $1`, [id])).rows[0];
+
+  it('the old form (no requirements field) still works while the old code is live', async () => {
+    const { rows } = await as('service', `select submit_enquiry($1, 'ip-v1') as id`, [enquiry()]);
+    expect(rows[0].id).toBeTruthy();
+  });
+  it('stores requirements and the exact time from the new form', async () => {
+    const id = (await as('service', `select submit_enquiry($1, 'ip-v2a') as id`, [v2()])).rows[0].id;
+    expect(await row(id)).toMatchObject({ requirements: 'A WhatsApp bot for table bookings', meeting_type: 'call', call_slot_at: null });
+  });
+  it('the new form needs requirements and an exact time', async () => {
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2b')`, [v2({ requirements: '  ' })]))).toMatch(/requirements_required/);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2b')`, [v2({ preferred_at: '' })]))).toMatch(/time_required/);
+  });
+  it('accepts online meetings with 24 hours notice', async () => {
+    const id = (await as('service', `select submit_enquiry($1, 'ip-v2c') as id`, [v2({ meeting_type: 'online', preferred_at: h(30) })])).rows[0].id;
+    expect((await row(id)).meeting_type).toBe('online');
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2c')`, [v2({ meeting_type: 'online', preferred_at: h(20) })]))).toMatch(/too_soon/);
+  });
+  it('in person needs a call slot at least 24 hours away and before the meeting', async () => {
+    const base = { meeting_type: 'in_person', preferred_at: h(72) };
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2d')`, [v2(base)]))).toMatch(/call_slot_required/);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2d')`, [v2({ ...base, call_slot_at: h(20) })]))).toMatch(/too_soon/);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2d')`, [v2({ ...base, call_slot_at: h(80) })]))).toMatch(/call_after_meeting/);
+    const id = (await as('service', `select submit_enquiry($1, 'ip-v2e') as id`, [v2({ ...base, call_slot_at: h(30) })])).rows[0].id;
+    expect((await row(id)).call_slot_at).toBeTruthy();
+  });
+  it('a call slot sent with a call or online meeting is ignored', async () => {
+    const id = (await as('service', `select submit_enquiry($1, 'ip-v2f') as id`, [v2({ call_slot_at: h(30) })])).rows[0].id;
+    expect((await row(id)).call_slot_at).toBeNull();
+  });
+  it('the database refuses unknown meeting types', async () => {
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2g')`, [v2({ meeting_type: 'video' })]))).toMatch(/check constraint/);
+  });
+});

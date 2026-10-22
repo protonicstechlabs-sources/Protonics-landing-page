@@ -229,8 +229,9 @@ async function enquiries() {
     h('div', { class: 'row' }, e.urgent && h('span', { class: 'urgent' }, 'Urgent'), h('strong', null, e.name), e.business && h('span', null, e.business), h('span', { class: 'muted' }, when(e.created_at))),
     dl([
       ['Email', e.email], ['Phone', e.phone], ['Services', e.offering_ids.map((id: string) => offs[id] ?? 'Removed item').join(', ')],
-      ['Meeting', e.meeting_type === 'call' ? 'Call' : 'In person'], ['Preferred time', when(e.preferred_at)],
-      ['Generally free', e.flexible_window], ['About the project', e.description], ['Heard about us', e.referral],
+      ['Meeting', { call: 'Call', online: 'Online meeting', in_person: 'In person' }[e.meeting_type as string]], ['Preferred time', when(e.preferred_at)],
+      ['Short call first', e.call_slot_at && when(e.call_slot_at)],
+      ['Generally free', e.flexible_window], ['The problem', e.description], ['Requirements', e.requirements], ['Heard about us', e.referral],
     ]),
     h('div', { class: 'row' },
       h('label', { class: 'check' }, 'Status', opts(['new', 'reviewing', 'contacted', 'closed'], e.status, {

@@ -1,6 +1,6 @@
 ---
 import Req from './Req.astro';
-// Project enquiry (REQUIREMENTS §7–8). No login. Service choices come from the live catalog.
+// Project enquiry (REQUIREMENTS §7–8; Admin v2 Slice 2, D94). No login. Service choices come from the live catalog.
 import type { Category, Offering } from '../lib/db';
 import { site, waLink } from '../lib/site';
 import Consent from './Consent.astro';
@@ -41,10 +41,11 @@ const wa = waLink();
         </div>
       ))}
     </div>
-    <div class="field field--full"><label for="f-desc">Describe the problem or what you need</label><textarea id="f-desc" name="description" maxlength="4000"></textarea></div>
+    <div class="field field--full"><label for="f-desc">Describe the problem</label><textarea id="f-desc" name="description" maxlength="4000"></textarea></div>
+    <div class="field field--full"><label for="f-req">Requirements <Req /></label><textarea id="f-req" name="requirements" required maxlength="4000"></textarea></div>
     <div class="field field--full">
-      <label class="check"><input type="checkbox" name="urgent" aria-describedby="urgent-help"> This is urgent</label>
-      <span class="help" id="urgent-help">Only for emergencies, like something of yours that has stopped working. Urgent requests alert the founders straight away.</span>
+      <label class="check"><input id="f-urgent" type="checkbox" name="urgent" aria-describedby="urgent-help"> This is urgent</label>
+      <span class="help" id="urgent-help">Only for emergencies, like something of yours that has stopped working. Urgent requests alert the team straight away.</span>
     </div>
   </fieldset>
 
@@ -54,12 +55,19 @@ const wa = waLink();
       <span class="label" id="type-label">Preferred meeting type</span>
       <div class="chips" role="radiogroup" aria-labelledby="type-label">
         <label class="chip"><input type="radio" name="meeting_type" value="call" checked>Call</label>
+        <label class="chip"><input type="radio" name="meeting_type" value="online">Online meeting</label>
         <label class="chip"><input type="radio" name="meeting_type" value="in_person">In person (Chennai only)</label>
       </div>
-      <span class="help" id="type-help">Calls need at least 24 hours’ notice.</span>
+      <span class="help" id="type-help">Calls and online meetings need at least 24 hours’ notice.</span>
     </div>
-    <div class="field"><label for="f-at">Preferred date and time (IST)</label><input id="f-at" name="preferred_at" type="datetime-local"><span class="help">We confirm the time with you personally.</span></div>
-    <div class="field"><label for="f-win">Or a time window that suits you</label><input id="f-win" name="flexible_window" placeholder="e.g. weekday evenings" maxlength="200"></div>
+    <p class="field--full ist-note">Times are India time (IST).</p>
+    <div class="field"><label for="f-date">Date <Req /></label><input id="f-date" name="meeting_date" type="date" required></div>
+    <div class="field"><label for="f-time">Time (IST) <Req /></label><input id="f-time" name="meeting_time" type="time" step="900" required></div>
+    <div class="field--full call-slot" role="group" aria-labelledby="call-label" data-call hidden>
+      <span class="label" id="call-label">A short call to confirm the location and time <Req /></span>
+      <div class="field"><label for="f-cdate">Call date</label><input id="f-cdate" name="call_date" type="date" required disabled></div>
+      <div class="field"><label for="f-ctime">Call time (IST)</label><input id="f-ctime" name="call_time" type="time" step="900" required disabled></div>
+    </div>
     <div class="field field--full"><label for="f-ref">How did you hear about Protonics? <span class="req">(optional)</span></label><input id="f-ref" name="referral" maxlength="200"></div>
     <Consent id="f-consent" />
     {site.turnstileSiteKey && <div class="field field--full"><div class="cf-turnstile" data-sitekey={site.turnstileSiteKey} data-theme="auto"></div></div>}
@@ -73,33 +81,140 @@ const wa = waLink();
   <div class="form-nav">
     <button class="btn btn--quiet" type="button" data-back hidden>Back</button>
     <button class="btn" type="button" data-next>Next</button>
-    <button class="btn" type="submit">Send enquiry</button>
+    <span class="help when-why" id="when-why" hidden>Choose a date and a time to continue.</span>
+    <button class="btn" type="button" data-review aria-describedby="when-why">Review and send</button>
   </div>
+
+  <!-- Confirm before sending (FR-204): a native modal dialog, so focus stays inside and Escape closes it. -->
+  <dialog class="review" aria-labelledby="review-title">
+    <h2 id="review-title">Check your enquiry</h2>
+    <div data-review-list></div>
+    <div class="review-actions">
+      <button class="btn btn--quiet" type="button" data-edit-back>Back to edit</button>
+      <button class="btn" type="submit">Confirm and send</button>
+    </div>
+  </dialog>
 </form>
 {site.turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
 
 <script>
   import { apiForm } from '../scripts/api-form';
   import { emailHint } from '../scripts/email-hint';
+  import { istToIso, meetingRange } from '../lib/meeting';
 
   const form = document.querySelector<HTMLFormElement>('form.enq')!;
-  emailHint(form.querySelector<HTMLInputElement>('#f-email')!);
+  const $ = <T extends HTMLElement = HTMLInputElement>(s: string) => form.querySelector<T>(s)!;
+  emailHint($('#f-email'));
   const steps = [...form.querySelectorAll<HTMLFieldSetElement>('[data-step]')];
   const bars = form.querySelectorAll('.progress span');
-  const back = form.querySelector<HTMLButtonElement>('[data-back]')!;
-  const next = form.querySelector<HTMLButtonElement>('[data-next]')!;
-  const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  const back = $<HTMLButtonElement>('[data-back]'), next = $<HTMLButtonElement>('[data-next]'), review = $<HTMLButtonElement>('[data-review]');
+  const dialog = $<HTMLDialogElement>('dialog.review'), list = $<HTMLElement>('[data-review-list]');
+  const date = $('#f-date'), time = $('#f-time'), cdate = $('#f-cdate'), ctime = $('#f-ctime');
+  const callBox = $<HTMLElement>('[data-call]'), why = $<HTMLElement>('#when-why');
+
   let at = 0;
+  const last = steps.length - 1;
   const show = (i: number, focus = true) => {
     at = i;
     steps.forEach((s, j) => (s.hidden = j !== i));
     bars.forEach((b, j) => b.classList.toggle('on', j <= i));
     back.hidden = i === 0;
-    next.hidden = i === steps.length - 1;
-    submit.hidden = i !== steps.length - 1;
+    next.hidden = i === last;
+    review.hidden = i !== last;
+    syncReady();
     if (focus) steps[i].querySelector<HTMLElement>('input, textarea')?.focus();
   };
+
+  // Meeting rules (same as the server, D94): calls and online meetings 24 hours' notice, in person 36, and before
+  // an in-person meeting a short call, at least 24 hours away and before the meeting.
+  const NOTICE = { call: 24, online: 24, in_person: 36 } as Record<string, number>;
+  const kind = () => $('[name="meeting_type"]:checked').value;
+  const istDay = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(ms); // 2026-11-02
+  const whenOf = (d: HTMLInputElement, t: HTMLInputElement) => Date.parse(istToIso(`${d.value}T${t.value}`));
+  function syncType() {
+    const inPerson = kind() === 'in_person';
+    callBox.hidden = !inPerson;
+    cdate.disabled = ctime.disabled = !inPerson;
+    $<HTMLElement>('#type-help').textContent = inPerson
+      ? 'In-person meetings need at least 36 hours’ notice, and are only in Chennai.'
+      : 'Calls and online meetings need at least 24 hours’ notice.';
+    date.min = istDay(Date.now() + NOTICE[kind()] * 3600e3); // past days can't be picked
+    cdate.min = istDay(Date.now() + 24 * 3600e3);
+    syncReady();
+  }
+  // No date and time, no next step (FR-202): the button waits, and says why.
+  function syncReady() {
+    const missing = !date.value || !time.value || (kind() === 'in_person' && (!cdate.value || !ctime.value));
+    review.disabled = missing;
+    why.hidden = !missing || at !== last;
+  }
+  function timesOk() {
+    date.setCustomValidity('');
+    cdate.setCustomValidity('');
+    const meetAt = whenOf(date, time);
+    if (meetAt < Date.now() + NOTICE[kind()] * 3600e3) {
+      date.setCustomValidity(kind() === 'in_person' ? 'In-person meetings need at least 36 hours’ notice.' : 'Calls and online meetings need at least 24 hours’ notice.');
+    }
+    if (kind() === 'in_person') {
+      const callAt = whenOf(cdate, ctime);
+      if (callAt < Date.now() + 24 * 3600e3) cdate.setCustomValidity('The call needs at least 24 hours’ notice.');
+      else if (callAt >= meetAt) cdate.setCustomValidity('The call needs to be before the meeting.');
+    }
+    const bad = [date, cdate].find((i) => !i.disabled && !i.checkValidity());
+    bad?.reportValidity();
+    return !bad;
+  }
+
+  // The review: everything entered, the meeting as a 30-minute slot, and Edit next to every field except the email.
+  const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() || '—';
+  function fill() {
+    const services = [...form.querySelectorAll<HTMLInputElement>('[name="offering_ids"]:checked')].map((i) => i.closest('label')!.textContent!.trim());
+    const type = $('[name="meeting_type"]:checked');
+    const rows: [string, [string, string, string | null][]][] = [
+      ['About you', [['Your name', value('name'), '#f-name'], ['Business name', value('business'), '#f-biz'], ['Email', value('email'), null], ['Phone', value('phone'), '#f-phone']]],
+      ['What you need', [['Services or products', services.join(', ') || '—', '[name="offering_ids"]'], ['Describe the problem', value('description'), '#f-desc'],
+        ['Requirements', value('requirements'), '#f-req'], ['Urgent', $('#f-urgent').checked ? 'Yes' : 'No', '#f-urgent']]],
+      ['Meeting', [['Meeting type', type.closest('label')!.textContent!.trim(), '[name="meeting_type"]:checked'],
+        ['When', meetingRange(istToIso(`${date.value}T${time.value}`)), '#f-date'],
+        ...(kind() === 'in_person' ? [['Short call', meetingRange(istToIso(`${cdate.value}T${ctime.value}`)), '#f-cdate'] as [string, string, string]] : []),
+        ['How you heard about us', value('referral'), '#f-ref']]],
+    ];
+    list.replaceChildren(...rows.map(([title, items]) => {
+      const section = document.createElement('section');
+      const h = document.createElement('h3');
+      h.textContent = title;
+      const dl = document.createElement('dl');
+      for (const [label, text, target] of items) {
+        const row = document.createElement('div');
+        const dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = label;
+        const shown = document.createElement('span');
+        shown.textContent = text;
+        dd.append(shown);
+        row.append(dt, dd);
+        if (target) {
+          const edit = document.createElement('button');
+          edit.type = 'button';
+          edit.className = 'text-btn';
+          edit.textContent = 'Edit';
+          edit.setAttribute('aria-label', `Edit ${label.toLowerCase()}`);
+          edit.addEventListener('click', () => {
+            const el = $<HTMLElement>(target);
+            dialog.close();
+            show(steps.findIndex((s) => s.contains(el)), false);
+            el.focus();
+          });
+          dd.append(edit); // inside the dd: a dl may only hold dt and dd
+        }
+        dl.append(row);
+      }
+      section.append(h, dl);
+      return section;
+    }));
+  }
+
   show(0, false);
+  syncType();
   form.classList.add('ready');
   next.addEventListener('click', () => {
     const bad = [...steps[at].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.checkValidity());
@@ -107,23 +222,36 @@ const wa = waLink();
     show(at + 1);
   });
   back.addEventListener('click', () => show(at - 1));
+  review.addEventListener('click', () => {
+    const bad = [...steps[last].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.disabled && !el.checkValidity());
+    if (bad) return bad.reportValidity();
+    if (!timesOk()) return;
+    fill();
+    dialog.showModal();
+  });
+  $<HTMLButtonElement>('[data-edit-back]').addEventListener('click', () => dialog.close());
+  form.querySelectorAll<HTMLInputElement>('[name="meeting_type"]').forEach((r) => r.addEventListener('change', syncType));
+  [date, time, cdate, ctime].forEach((i) => i.addEventListener('input', () => { i.setCustomValidity(''); syncReady(); }));
   form.addEventListener('invalid-fields', (e) => {
     const first = (e as CustomEvent<HTMLElement | null>).detail;
     const i = steps.findIndex((s) => first && s.contains(first));
     if (i >= 0) show(i, false);
   });
-  form.querySelectorAll<HTMLInputElement>('[name="meeting_type"]').forEach((r) =>
-    r.addEventListener('change', () => {
-      form.querySelector('#type-help')!.textContent = r.value === 'in_person'
-        ? 'In-person meetings need at least 36 hours’ notice, and are only in Chennai.'
-        : 'Calls need at least 24 hours’ notice.';
-    }),
-  );
+  // Only "Confirm and send" sends. Enter in a field, or anything else that submits, opens the review first.
+  form.addEventListener('submit', (e) => {
+    if (!dialog.open) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (at === last) review.click();
+      return;
+    }
+    dialog.close(); // answers and errors show on the form itself
+  });
   apiForm(form, () => {
     steps.forEach((s) => (s.hidden = true));
-    form.querySelector<HTMLElement>('.form-nav')!.hidden = true;
-    form.querySelector<HTMLElement>('.progress')!.hidden = true;
-    const ok = form.querySelector<HTMLElement>('[data-ok]')!;
+    $<HTMLElement>('.form-nav').hidden = true;
+    $<HTMLElement>('.progress').hidden = true;
+    const ok = $<HTMLElement>('[data-ok]');
     ok.hidden = false;
     ok.focus();
   });
@@ -136,10 +264,31 @@ const wa = waLink();
   .svc-group { display: grid; gap: 6px; margin-top: 10px; }
   .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .check input { width: 22px; height: 22px; accent-color: var(--accent); }
-  .form-nav { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+  .form-nav { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; }
   .form-nav [data-back] { margin-right: auto; }
-  .js .form-nav [type="submit"][hidden], .form-nav [hidden] { display: none; }
+  .js .form-nav [data-review][hidden], .form-nav [hidden] { display: none; }
+  .form-nav [data-review]:disabled { opacity: 0.5; cursor: not-allowed; }
   html:not(.js) .form-nav [data-next], html:not(.js) .form-nav [data-back] { display: none; }
   /* With JavaScript, show only step 1 from the first paint, so the page doesn't jump when the script starts. */
-  .js form.enq:not(.ready) [data-step] ~ [data-step], .js form.enq:not(.ready) .form-nav [type="submit"] { display: none; }
+  .js form.enq:not(.ready) [data-step] ~ [data-step], .js form.enq:not(.ready) .form-nav [data-review] { display: none; }
+  .ist-note { margin: 0; font-weight: 500; }
+  .call-slot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; padding: 16px; background: var(--surface-2); }
+  .call-slot[hidden] { display: none; }
+  .call-slot > .label { grid-column: 1 / -1; }
+  /* The review dialog: centred, fades and settles in (no movement with reduced motion: global rule). */
+  dialog.review { width: min(560px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 0; padding: 24px;
+    background: var(--bg); color: var(--ink); overscroll-behavior: contain;
+    opacity: 1; transform: scale(1); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  @starting-style { dialog.review[open] { opacity: 0; transform: scale(0.97); } }
+  dialog.review::backdrop { background: rgb(0 0 0 / 0.5); }
+  dialog.review h2 { margin: 0 0 8px; }
+  dialog.review h3 { margin: 20px 0 6px; font-size: var(--step-body); }
+  dialog.review dl { margin: 0; display: grid; gap: 8px; }
+  dialog.review dl > div { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 4px 12px; align-items: start; }
+  dialog.review dt { color: var(--muted); }
+  dialog.review dd { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+  dialog.review dd > span { overflow-wrap: anywhere; white-space: pre-line; }
+  dialog.review dd .text-btn { min-height: 32px; margin-top: -4px; }
+  .review-actions { margin-top: 24px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  @media (max-width: 480px) { dialog.review dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 </style>

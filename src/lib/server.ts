@@ -75,7 +75,11 @@ export async function sendEmail(to: string | string[], subject: string, text: st
 // Maps database errors raised by submit_* functions to visitor-friendly messages.
 export const dbMessage = (msg = '') =>
   msg.includes('rate_limited') ? 'Too many submissions from your network. Please try again in an hour.'
-  : msg.includes('too_soon') ? 'That time is too soon. Calls need 24 hours’ notice, in-person meetings 36 hours.'
+  : msg.includes('too_soon') ? 'That time is too soon. Calls and online meetings need 24 hours’ notice, in-person meetings 36 hours.'
+  : msg.includes('requirements_required') ? 'Please list your requirements.'
+  : msg.includes('time_required') ? 'Choose a date and a time.'
+  : msg.includes('call_slot_required') ? 'Choose a date and a time for the short call.'
+  : msg.includes('call_after_meeting') ? 'The call needs to be before the meeting.'
   : msg.includes('consent_required') ? 'Please tick to agree to the Privacy Policy.'
   : msg.includes('unknown_offering') ? 'One of the chosen services is no longer available. Please refresh and try again.'
   : 'Something went wrong on our side. Please try again, or message us on WhatsApp.';
