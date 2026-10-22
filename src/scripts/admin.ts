@@ -87,9 +87,15 @@ const why = (m = '') =>
   : m.includes('violates') ? 'Please check the fields: something is missing, too long, or doesn’t fit this type.'
   : 'Something went wrong. Please try again.';
 // Row-level security hides rows instead of failing, so a write that touched nothing was not allowed.
+// A staff sign-in lasts 12 hours. When it has ended, a failed save says so; the screen (and the draft on it) stays,
+// and signing in again in another tab refreshes the session here too, so pressing Save again works.
+const EXPIRED = 'Your sign-in has ended, so this wasn’t saved. Your changes are still on this screen: open /admin in a new tab, sign in, then come back and save again.';
 async function save(p: PromiseLike<{ data: any; error: any }>) {
   const { data, error } = await p;
-  if (error || !data?.length) return msg(error ? why(error.message) : why('permission')), null;
+  if (error || !data?.length) {
+    const live = (await sb.rpc('is_staff')).data;
+    return msg(!live ? EXPIRED : error ? why(error.message) : why('permission')), null;
+  }
   msg();
   return data as Row[];
 }
@@ -1300,5 +1306,10 @@ async function account() {
     note.textContent = 'Password changed.';
   }));
 }
+
+// Offline notice: shown while the browser has no connection, so failed saves make sense.
+const offline = q('[data-offline]');
+const showOffline = () => { offline.hidden = navigator.onLine; };
+addEventListener('online', showOffline); addEventListener('offline', showOffline); showOffline();
 
 if (client) boot(); // without Supabase the page only shows a 'not connected' note

@@ -30,25 +30,41 @@ const fallback = {
 };
 
 const must = <T>(r: { data: T | null; error: unknown }) => { if (r.error) throw r.error; return r.data as T; };
+// Public reads never take a page down: if the database can't be reached, the page shows what's always available
+// (the confirmed services, or an empty list with its empty state) instead of an error.
+// Public reads are kept for 60 seconds in this Worker's memory, so repeat page views skip the database round trip
+// (the main cost of the first response). Staff edits show within a minute. Failures are never kept.
+const kept = new Map<string, { until: number; value: Promise<unknown> }>();
+function keep<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = kept.get(key);
+  if (hit && hit.until > Date.now()) return hit.value as Promise<T>;
+  const value = load();
+  kept.set(key, { until: Date.now() + 60_000, value });
+  value.catch(() => kept.delete(key));
+  return value;
+}
+const orElse = <T>(what: string, fallbackValue: T) => (e: unknown) => {
+  console.error(`${what} unavailable:`, (e as { code?: string })?.code ?? 'unknown');
+  return fallbackValue;
+};
 
 export async function catalog() {
   if (!configured) return fallback;
   const db = publicDb();
-  const [categories, offerings] = await Promise.all([
+  return keep('catalog', () => Promise.all([
     db.from('categories').select('*').order('sort').then(must<Category[]>),
     db.from('offerings').select('*').order('sort').then(must<Offering[]>),
-  ]);
-  return { categories, offerings };
+  ]).then(([categories, offerings]) => ({ categories, offerings }))).catch(orElse('catalog', fallback));
 }
 
 export async function work(): Promise<WorkPost[]> {
   if (!configured) return [];
-  return publicDb().from('work_posts').select('*').order('publish_at', { ascending: false }).then(must<WorkPost[]>);
+  return keep('work', () => publicDb().from('work_posts').select('*').order('publish_at', { ascending: false }).then(must<WorkPost[]>)).catch(orElse('work', []));
 }
 
 export async function reviews(): Promise<Review[]> {
   if (!configured) return [];
-  return publicDb().from('public_reviews').select('*').order('created_at', { ascending: false }).then(must<Review[]>);
+  return keep('reviews', () => publicDb().from('public_reviews').select('*').order('created_at', { ascending: false }).then(must<Review[]>)).catch(orElse('reviews', []));
 }
 
 export async function hasFiles(offeringId: string) {
@@ -104,7 +120,8 @@ export async function homeSections(preview = false): Promise<Section[]> {
     const { data } = await serverDb().from('page_drafts').select('sections').eq('page', 'home').maybeSingle();
     if (data?.sections && validate(data.sections).length === 0) return data.sections;
   }
-  const { data } = await publicDb().from('page_versions').select('sections').eq('page', 'home')
-    .order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
+  const { data } = await keep('home', () => publicDb().from('page_versions').select('sections').eq('page', 'home')
+    .order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle()
+    .then((r) => { if (r.error) throw r.error; return r; })).catch(() => ({ data: null }));
   return data?.sections && validate(data.sections).length === 0 ? data.sections : DEFAULT_SECTIONS;
 }
