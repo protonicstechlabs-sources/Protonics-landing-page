@@ -105,7 +105,18 @@ const remove = (table: string, id: string, what: string) =>
     if (confirm(`Delete this ${what}? This can’t be undone.`) && (await save(sb.from(table).delete().eq('id', id).select()))) route();
   });
 
+// Required fields get a red * (with "(required)" for screen readers) and the form gets one line saying so (D94).
+function markRequired(form: HTMLElement) {
+  const req = [...form.querySelectorAll<HTMLInputElement>('[required]')];
+  for (const i of req) {
+    const label = i.closest('label') ?? (i.id ? q(`label[for="${i.id}"]`, form) : null);
+    if (label && !q('.req-star', label)) label.append(' ', h('span', { class: 'req-star', 'aria-hidden': 'true' }, '*'), h('span', { class: 'sr-only' }, '(required)'));
+  }
+  if (req.length && !q('.req-note', form)) form.prepend(h('p', { class: 'req-note' }, 'Fields marked * are required'));
+}
+
 function onSubmit(form: HTMLElement, fn: (f: Record<string, string>, form: HTMLFormElement) => Promise<unknown>) {
+  markRequired(form);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = form as HTMLFormElement;

@@ -1,4 +1,5 @@
 ---
+import Req from '../../components/Req.astro';
 // Withdraw consent or delete data without an account (DECISIONS D71): we email a one-time link to confirm.
 import Site from '../../layouts/Site.astro';
 import { site } from '../../lib/site';
@@ -12,10 +13,11 @@ import { site } from '../../lib/site';
     </div>
     <div class="span-7">
       <form class="form req" action="/api/privacy/request" method="post" novalidate>
+        <p class="req-note">Fields marked * are required</p>
         <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
         <fieldset>
           <legend class="sr-only">Your request</legend>
-          <div class="field field--full"><label for="p-email">The email you used</label><input id="p-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+          <div class="field field--full"><label for="p-email">The email you used <Req /></label><input id="p-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
           <div class="field field--full">
             <span class="label" id="p-kind">What should we do?</span>
             <div class="choices" role="radiogroup" aria-labelledby="p-kind">

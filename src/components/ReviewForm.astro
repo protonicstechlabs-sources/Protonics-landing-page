@@ -1,4 +1,5 @@
 ---
+import Req from './Req.astro';
 // Guest review (REQUIREMENTS §13): name, private email, 1–5 stars, feedback. Approved before publication.
 import { site } from '../lib/site';
 import { STAR } from '../lib/stars';
@@ -7,18 +8,19 @@ interface Props { workPostId?: string; offeringId?: string }
 const { workPostId = '', offeringId = '' } = Astro.props;
 ---
 <form class="form rev" id="review" action="/api/review" method="post" novalidate>
+  <p class="req-note">Fields marked * are required</p>
   <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
   <fieldset>
     <legend>Write a review</legend>
-    <div class="field"><label for="r-name">Your name <span class="req">(shown with your review)</span></label><input id="r-name" name="name" autocomplete="name" required maxlength="80"></div>
-    <div class="field"><label for="r-email">Email <span class="req">(kept private)</span></label><input id="r-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+    <div class="field"><label for="r-name">Your name <Req /> <span class="req">(shown with your review)</span></label><input id="r-name" name="name" autocomplete="name" required maxlength="80"></div>
+    <div class="field"><label for="r-email">Email <Req /> <span class="req">(kept private)</span></label><input id="r-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
     <div class="field field--full">
-      <span class="label" id="r-stars">Rating</span>
+      <span class="label" id="r-stars">Rating <Req /></span>
       <div class="stars" role="radiogroup" aria-labelledby="r-stars">
         {[1, 2, 3, 4, 5].map((n) => <label><input type="radio" name="rating" value={n} required><Fragment set:html={STAR} /><span class="sr-only">{n} star{n > 1 ? 's' : ''}</span></label>)}
       </div>
     </div>
-    <div class="field field--full"><label for="r-body">Your feedback</label><textarea id="r-body" name="body" required maxlength="2000"></textarea></div>
+    <div class="field field--full"><label for="r-body">Your feedback <Req /></label><textarea id="r-body" name="body" required maxlength="2000"></textarea></div>
     <input type="hidden" name="work_post_id" value={workPostId}>
     <input type="hidden" name="offering_id" value={offeringId}>
     <Consent id="r-consent" />
@@ -34,7 +36,9 @@ const { workPostId = '', offeringId = '' } = Astro.props;
 
 <script>
   import { apiForm } from '../scripts/api-form';
+  import { emailHint } from '../scripts/email-hint';
   const form = document.querySelector<HTMLFormElement>('form.rev')!;
+  emailHint(form.querySelector<HTMLInputElement>('#r-email')!);
   apiForm(form, () => {
     form.querySelector('fieldset')!.hidden = true;
     form.querySelector<HTMLElement>('.form-nav')!.hidden = true;

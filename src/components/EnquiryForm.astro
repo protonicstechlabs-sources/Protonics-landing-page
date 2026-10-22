@@ -1,4 +1,5 @@
 ---
+import Req from './Req.astro';
 // Project enquiry (REQUIREMENTS §7–8). No login. Service choices come from the live catalog.
 import type { Category, Offering } from '../lib/db';
 import { site, waLink } from '../lib/site';
@@ -13,15 +14,16 @@ const wa = waLink();
 ---
 <form class="form enq" action="/api/enquiry" method="post" novalidate data-api>
   <div class="progress" aria-hidden="true"><span class="on"></span><span></span><span></span></div>
+  <p class="req-note">Fields marked * are required</p>
   <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
   <noscript><p class="form-error">This form needs JavaScript turned on. You can also {wa ? <a href={wa}>message us on WhatsApp</a> : 'contact us'}.</p></noscript>
 
   <fieldset data-step>
     <legend>About you</legend>
-    <div class="field"><label for="f-name">Your name <span class="req">(required)</span></label><input id="f-name" name="name" autocomplete="name" required maxlength="120"></div>
+    <div class="field"><label for="f-name">Your name <Req /></label><input id="f-name" name="name" autocomplete="name" required maxlength="120"></div>
     <div class="field"><label for="f-biz">Business name</label><input id="f-biz" name="business" autocomplete="organization" maxlength="160"></div>
-    <div class="field"><label for="f-email">Email <span class="req">(required)</span></label><input id="f-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
-    <div class="field"><label for="f-phone">Phone <span class="req">(required)</span></label><input id="f-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20"></div>
+    <div class="field"><label for="f-email">Email <Req /></label><input id="f-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+    <div class="field"><label for="f-phone">Phone <Req /></label><input id="f-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20"></div>
   </fieldset>
 
   <fieldset data-step>
@@ -78,8 +80,10 @@ const wa = waLink();
 
 <script>
   import { apiForm } from '../scripts/api-form';
+  import { emailHint } from '../scripts/email-hint';
 
   const form = document.querySelector<HTMLFormElement>('form.enq')!;
+  emailHint(form.querySelector<HTMLInputElement>('#f-email')!);
   const steps = [...form.querySelectorAll<HTMLFieldSetElement>('[data-step]')];
   const bars = form.querySelectorAll('.progress span');
   const back = form.querySelector<HTMLButtonElement>('[data-back]')!;
