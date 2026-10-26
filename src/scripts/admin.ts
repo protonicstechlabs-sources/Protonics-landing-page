@@ -90,6 +90,7 @@ const why = (m = '') =>
   : m.includes('converted') ? 'A project was started from this enquiry, so it can’t be deleted.'
   : m.includes('bad_meeting') ? 'Choose a meeting type, a date and a time.'
   : m.includes('projects_final_price') ? 'The final amount must be the quoted amount less the discount.'
+  : m.includes('former_employee') ? 'This person was deleted, so their record can’t be changed.'
   : m.includes('not_found') ? 'This was changed or removed in the meantime. Please reload.'
   : m.includes('not_allowed') ? 'You don’t have permission to do that.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
@@ -231,6 +232,9 @@ addEventListener('hashchange', () => me && route());
 
 const names = async (table: string, col = 'name', key = 'id') =>
   Object.fromEntries(((await sb.from(table).select(`${key}, ${col}`)).data ?? []).map((r: Row) => [r[key], r[col]]));
+// Staff names, with "(Former employee)" after anyone whose login was deleted: their past work keeps their name.
+const staffNames = async () => Object.fromEntries(((await sb.from('staff').select('user_id, name, deleted_at')).data ?? [])
+  .map((r: Row) => [r.user_id, r.deleted_at ? `${r.name} (Former employee)` : r.name]));
 const empty = (rows: Row[] | null, text: string) => (rows?.length ? null : h('p', { class: 'muted' }, text));
 
 // ===== Enquiries (Admin v2 Slice 3, FR-301–304): list, enquiry page, Start project =====
@@ -320,7 +324,7 @@ async function enquiryPage(id: string) {
     sb.from('enquiries').select('*').eq('id', id).maybeSingle(),
     sb.from('enquiry_notes').select('*').eq('enquiry_id', id).order('created_at', { ascending: false }),
     sb.from('enquiry_meetings').select('*').eq('enquiry_id', id).order('at'),
-    names('offerings'), names('staff', 'name', 'user_id'),
+    names('offerings'), staffNames(),
     can('projects', 'view') ? sb.from('projects').select('id').eq('enquiry_id', id).maybeSingle() : Promise.resolve({ data: null }),
     sb.from('lead_canvas').select('*').eq('enquiry_id', id).maybeSingle(),
   ]);
@@ -813,7 +817,7 @@ async function website() {
   const [d, v, who] = await Promise.all([
     sb.from('page_drafts').select('*').eq('page', 'home').maybeSingle(),
     sb.from('page_versions').select('*').eq('page', 'home').order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(50),
-    names('staff', 'name', 'user_id'),
+    staffNames(),
   ]);
   if (d.error || v.error) return msg(why((d.error ?? v.error)!.message));
   const versions: Row[] = v.data ?? [];
@@ -1746,14 +1750,88 @@ function grid(perms: string[], scopes: Row = {}) {
         { name: `scope_${area}`, 'aria-label': `${label}: whose records` })))))));
 }
 
-async function employees() {
+// The list: current people first, then former employees (deleted logins whose past work stays).
+async function employees(sub?: string) {
+  if (sub === 'new') return person();
+  if (sub) return profile(sub);
   const { data, error } = await sb.from('staff').select('*').order('created_at');
   if (error) return msg(why(error.message));
-  const manage = can('employees', 'manage');
-  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), manage && btn('Add an employee', () => person(), false)),
-    data.map((p: Row) => h('div', { class: 'item row' }, h('strong', null, p.name), h('span', { class: 'tag' }, ROLE[p.role]),
-      !p.active && h('span', { class: 'tag' }, 'Deactivated'),
-      p.role === 'employee' && p.user_id !== me.user_id && btn(manage ? 'Edit' : 'View', () => person(p)))));
+  const row = (p: Row) => h('li', null, h('a', { class: 'item proj-row', href: `#employees/${p.user_id}` },
+    h('span', { class: 'proj-main' }, h('strong', null, p.name)),
+    h('span', { class: 'enq-tags' }, h('span', { class: 'tag' }, ROLE[p.role]),
+      p.deleted_at ? h('span', { class: 'tag' }, 'Former employee') : !p.active && h('span', { class: 'tag' }, 'Deactivated'))));
+  const current = data.filter((p: Row) => !p.deleted_at), former = data.filter((p: Row) => p.deleted_at);
+  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), can('employees', 'manage') && h('a', { class: 'btn', href: '#employees/new' }, 'Add an employee')),
+    h('p', { class: 'muted' }, 'Open someone to see their projects, on-time record, contributions and History.'),
+    h('ul', { class: 'list' }, current.map(row)),
+    former.length > 0 && h('details', { class: 'earlier' }, h('summary', null, `Former employees (${former.length})`), h('ul', { class: 'list' }, former.map(row))));
+}
+
+const REPORT: Row = { off: 'Off', limited: 'Limited', complete: 'Complete (includes company money)' };
+// What someone may do, in words: "Leads: view, add · Projects: view (only assigned)".
+const accessText = (p: Row) => (p.role !== 'employee' ? `Everything (${ROLE[p.role]})`
+  : AREAS.map(([area, label, acts]) => {
+    const held = acts.filter((a) => (p.perms ?? []).includes(`${area}:${a}`));
+    return held.length ? `${label}: ${held.join(', ')}${SCOPED.includes(area) && p.scopes?.[area] === 'mine' ? ' (only assigned)' : ''}` : '';
+  }).filter(Boolean).join(' · ') || 'No access yet');
+
+// One person's page, from real records only (employee_profile in migration 0014).
+async function profile(id: string) {
+  const back = h('a', { class: 'link', href: '#employees' }, '← All employees');
+  const { data: p, error } = await sb.rpc('employee_profile', { p_user: id });
+  if (error) return error.message.includes('not_found') ? show(back, h('p', { class: 'empty' }, 'This person isn’t there.')) : msg(why(error.message));
+  const former = !!p.deleted_at;
+  const editable = can('employees', 'manage') && p.role === 'employee' && p.user_id !== me.user_id && !former;
+  const ot = p.on_time ?? { delivered: 0, on_time: 0 };
+  const contrib = Object.entries(p.contributions ?? {}) as [string, number][];
+  const contribLabel = (k: string) => {
+    if (k === 'calls_logged') return 'Calls logged on leads';
+    const [entity, action] = k.split(':');
+    return `${VERB[action] ?? cap(action)} ${ENTITY[entity] ?? entity}`;
+  };
+  const setActive = async (active: boolean) => {
+    if (!active && !confirm(`Deactivate ${p.name}? They lose access at once and can’t sign in until you activate them again.`)) return;
+    if (await save(upd('staff', p.user_id, { active }, 'user_id'))) profile(id);
+  };
+  const remove = async () => {
+    if (!confirm(`Delete ${p.name}? Their login is removed and can’t be restored. Their past work stays, labelled “Former employee”.`)) return;
+    const res = await fetch('/api/admin/staff', {
+      method: 'DELETE', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` }, body: JSON.stringify({ user_id: p.user_id }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return msg(out.error ?? why());
+    location.hash = '#employees';
+  };
+  show(back,
+    h('div', { class: 'row' }, h('h2', null, p.name), h('span', { class: 'tag' }, ROLE[p.role]),
+      former ? h('span', { class: 'tag' }, 'Former employee') : !p.active && h('span', { class: 'tag' }, 'Deactivated')),
+    h('section', { class: 'item' },
+      dl([['Email', former ? '' : p.email], ['Joined', p.joined?.slice(0, 10)], ['Last signed in', when(p.last_sign_in) || (former ? '' : 'Not yet')],
+        ['Left', former ? when(p.deleted_at) : ''], ['Daily report', p.role === 'employee' ? REPORT[p.report ?? 'off'] : ''], ['Access', former ? 'None (login deleted)' : accessText(p)]]),
+      editable && h('div', { class: 'row' },
+        btn('Edit details and permissions', () => person(p), false),
+        p.active ? btn('Deactivate', () => setActive(false)) : btn('Activate', () => setActive(true)))),
+    h('h3', null, 'Projects'),
+    p.projects.length ? table(['Project', 'Role', 'Status', 'Started', 'Target', 'Delivered', ...(can('finance', 'view') ? ['Fee'] : [])],
+      p.projects.map((x: Row) => [can('projects', 'view') ? h('a', { class: 'link', href: `#projects/${x.id}` }, x.title) : x.title, x.is_lead ? 'Lead' : 'Team',
+        statusLabel(x.status), x.started_on ?? '', x.target_on ?? '', x.delivered_on ?? '', ...(can('finance', 'view') ? [x.fee != null ? inr(x.fee) : ''] : [])]))
+      : h('p', { class: 'muted' }, 'Not on any project yet.'),
+    h('h3', null, 'On time'),
+    ot.delivered ? h('p', null, h('strong', null, `${Math.round((ot.on_time / ot.delivered) * 100)}%`),
+      ` delivered on or before the target date (${ot.on_time} of ${ot.delivered} delivered project(s) that had a target date).`)
+      : h('p', { class: 'muted' }, 'Not enough data yet: none of their projects has both a target date and a delivery date.'),
+    h('h3', null, 'Contributions'),
+    contrib.length ? table(['What', 'How many'], contrib.sort((a, b) => b[1] - a[1]).map(([k, n]) => [contribLabel(k), String(n)]))
+      : h('p', { class: 'muted' }, 'No recorded changes yet.'),
+    h('p', { class: 'muted' }, 'Counted from History: every change they saved, plus calls they logged on leads.'),
+    p.history && [h('h3', null, 'History'),
+      p.history.length ? h('ul', { class: 'notes' }, p.history.map((a: Row) => h('li', null,
+        h('strong', null, `${VERB[a.action] ?? cap(a.action)} ${ENTITY[a.entity] ?? a.entity}`), a.title ? ` · ${a.title}` : '', h('span', { class: 'muted' }, ` · ${when(a.at)}`))))
+        : h('p', { class: 'muted' }, 'Nothing recorded yet.'),
+      p.history.length === 50 && h('p', { class: 'muted' }, 'The latest 50 changes. The History tab has everything.')],
+    editable && h('details', { class: 'danger-zone' }, h('summary', null, 'Delete this employee'),
+      h('p', null, 'Their login is removed and can’t be restored. Their projects, pay, notes and History stay, labelled “Former employee”. To pause their access instead, use Deactivate.'),
+      h('button', { class: 'btn btn--danger', type: 'button', onclick: remove }, 'Delete employee')));
 }
 
 function person(p?: Row) {
@@ -1764,28 +1842,29 @@ function person(p?: Row) {
       input({ name: 'name', label: 'Name', required: true, max: 120 }, p?.name, {}),
       !p && input({ name: 'email', label: 'Email', type: 'email', required: true }, '', {}),
       !p && input({ name: 'password', label: 'Temporary password', type: 'password', required: true, help: 'At least 8 characters. Share it privately; they can change it after signing in.' }, '', {}),
-      p && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'active', checked: p.active }), 'Active (can sign in)'),
       p && h('div', { class: 'field field--full' }, h('label', { for: 'f-report' }, 'Daily report email'),
         opts([['off', 'Off'], ['limited', 'Limited: their assigned projects and permitted areas, no money'], ['complete', 'Complete: the founders’ report, including all company money']],
           p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
         h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
-        h('span', { class: 'help' }, 'Employees never publish, whatever is ticked here.'), grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
-    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', route)),
+        h('span', { class: 'help' }, 'Changes apply at once. “Only assigned to them” limits Projects and Clients to the projects they’re on. Employees never publish, whatever is ticked here.'),
+        grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
+      h('a', { class: 'btn btn--quiet', href: p ? `#employees/${p.user_id}` : '#employees', onclick: () => p && profile(p.user_id) }, 'Back')),
   ), async (f, form) => {
     const perms = new FormData(form).getAll('perm');
     const scopes = Object.fromEntries(SCOPED.map((a) => [a, f[`scope_${a}`] === 'mine' ? 'mine' : 'all']));
-    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms, scopes, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && route();
+    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), perms, scopes, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && profile(p.user_id);
     if (f.password.length < 8) return msg('The temporary password needs at least 8 characters.');
     // Creating a login needs the service key, so this one step runs on the server (src/pages/api/admin/staff.ts).
     const res = await fetch('/api/admin/staff', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
-      body: JSON.stringify({ name: f.name.trim(), email: f.email.trim(), password: f.password, perms }),
+      body: JSON.stringify({ name: f.name.trim(), email: f.email.trim(), password: f.password, perms, scopes }),
     });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) return msg(out.error ?? why());
-    route();
+    location.hash = '#employees';
   }));
 }
 
@@ -1798,7 +1877,7 @@ const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.strin
 async function history() {
   const [{ data, error }, who] = await Promise.all([
     sb.from('audit_log').select('*').order('id', { ascending: false }).limit(200),
-    names('staff', 'name', 'user_id'),
+    staffNames(),
   ]);
   if (error) return msg(why(error.message));
   show(h('h2', null, 'History'), h('p', { class: 'muted' }, 'The latest 200 changes, newest first.'), empty(data, 'Nothing recorded yet.'),
