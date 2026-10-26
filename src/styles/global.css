@@ -162,6 +162,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 /* A secondary action that reads as a link but is a button (login sign-up, enquiry review Edit). */
 .text-btn { min-height: 44px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .text-btn:hover { text-decoration-thickness: 2px; }
+.btn--danger { background: var(--danger); color: var(--bg); }
 .req-star { color: var(--danger); font-weight: 600; margin-left: 2px; }
 .req-note { font-size: var(--step-small); color: var(--muted); margin: 0 0 12px; }
 .gmail { font-size: var(--step-small); white-space: nowrap; }
