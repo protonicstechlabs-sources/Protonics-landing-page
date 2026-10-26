@@ -1,0 +1,2 @@
+# Test files are read byte for byte: no line-ending conversion.
+tests/fixtures/** -text

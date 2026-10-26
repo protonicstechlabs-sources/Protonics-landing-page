@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { autoMap, checkRows, MAX_ROWS, parseCsv, readLeadFile, readXlsx, sheetKey, toLeads } from '../src/lib/lead-file';
+import { autoMap, checkRows, MAX_ROWS, parseCsv, readLeadFile, readXlsx, toLeads } from '../src/lib/lead-file';
 
 const fixture = (f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url));
 
@@ -51,9 +51,4 @@ describe('reading lead files (Admin v2 addendum: import)', () => {
     expect(() => toLeads(rows, { name: 'Name', phone: 'Phone' })).toThrow(/2,000/);
   });
 
-  it('gives each sheet row a key that stays the same when rows move', () => {
-    expect(sheetKey({ name: 'A', email: 'A@X.test', phone: '' })).toBe('e:a@x.test');
-    expect(sheetKey({ name: 'A', email: '', phone: '+91 98400-11111' })).toBe('p:9840011111');
-    expect(sheetKey({ name: 'Priya', business: 'Cafe', email: '', phone: '' })).toBe('n:priya|cafe');
-  });
 });

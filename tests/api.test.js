@@ -158,7 +158,7 @@ describe('email queue and scheduled jobs', () => {
     expect(queued.map((r) => [r.to_email, r.kind, r.subject.split(':')[0]])).toEqual([['f@promote.test', 'report', 'Protonics daily report'], ['e@promote.test', 'report', 'Your Protonics summary']]);
     expect(queued[1].body).not.toMatch(/₹/);
   });
-  it('every 15 minutes: waitlist releases, then the queue, and the sheet sync when a sheet is connected; 06:00 runs the billing check', async () => {
+  it('every 30 minutes: waitlist releases, then the queue; 06:00 runs the billing check', async () => {
     const { runCron, CRONS } = await import('../src/lib/cron');
     vi.stubGlobal('fetch', async (input, init = {}) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -167,10 +167,9 @@ describe('email queue and scheduled jobs', () => {
       if (url.includes('/rpc/next_emails')) return reply([]);
       if (url.includes('/rpc/billing_tick')) return reply({ dues_created: 0 });
       if (url.includes('/rpc/retention_tick')) return reply({ live: false, enquiries_deleted: 0 });
-      if (url.includes('/rest/v1/app_settings')) return reply([{ key: 'lead_sheet', value: null }]);   // no sheet connected
       throw new Error(`unexpected fetch ${url}`);
     });
-    expect(CRONS.queue).toBe('*/15 * * * *');
+    expect(CRONS.queue).toBe('*/30 * * * *');
     await runCron(CRONS.queue);
     await runCron(CRONS.billing);
     expect(rpcCalls()).toEqual(['release_waitlists', 'next_emails', 'billing_tick', 'retention_tick']); // 06:00: billing, then retention

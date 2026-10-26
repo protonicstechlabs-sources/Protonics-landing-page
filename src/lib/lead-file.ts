@@ -18,7 +18,9 @@ export function parseCsv(text: string): string[][] {
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quoted) {
-      if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+      if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false;
+      else if (c === '\r' && s[i + 1] === '\n') continue;   // a Windows line break inside a cell becomes one \n
+      else cell += c;
     } else if (c === '"' && cell === '') quoted = true;
     else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
@@ -154,8 +156,3 @@ export function checkRows(leads: (Lead & { row: number })[]) {
     return { ...l, problem };
   });
 }
-
-// A Google Sheet row's identity: its email, else its phone, else name and business. Moving rows keeps it.
-export const sheetKey = (l: Partial<Lead>) =>
-  l.email ? `e:${l.email.trim().toLowerCase()}` : l.phone && phoneKey(l.phone) ? `p:${phoneKey(l.phone)}`
-    : `n:${(l.name ?? '').trim().toLowerCase()}|${(l.business ?? '').trim().toLowerCase()}`;

@@ -1,10 +1,9 @@
 import { configured, serverDb } from './db';
 import { fullReport, limitedReport } from './report';
-import { syncLeadSheet } from './lead-sheet';
 import { sendEmail } from './server';
 
 // Scheduled jobs (Cloudflare's free cron triggers, see wrangler.jsonc). They log counts only, never customer details.
-export const CRONS = { billing: '30 0 * * *', report: '0 16 * * *', queue: '*/15 * * * *' }; // 06:00 IST, 21:30 IST, every 15 min
+export const CRONS = { billing: '30 0 * * *', report: '0 16 * * *', queue: '*/30 * * * *' }; // 06:00 IST, 21:30 IST, every 30 min
 const istToday = () => new Date(Date.now() + 19800e3).toISOString().slice(0, 10);
 
 async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -70,7 +69,7 @@ export async function dailyReports(day = istToday()) {
   return rows.length;
 }
 
-// Every 15 minutes: waitlist release emails for products that just became available (§10), then send.
+// Every 30 minutes: waitlist release emails for products that just became available (§10), then send.
 export async function queueJobs() {
   if (!configured) return 0;
   const released = await rpc<number>('release_waitlists');
@@ -81,6 +80,5 @@ export async function queueJobs() {
 export function runCron(cron: string) {
   if (cron === CRONS.billing) return dailyBilling().then(dailyRetention);
   if (cron === CRONS.report) return dailyReports().then(() => sendQueue(10));
-  // The Google Sheet sync (D104) runs beside the email queue; one failing never stops the other.
-  return Promise.allSettled([queueJobs(), configured ? syncLeadSheet() : null]);
+  return queueJobs();
 }

@@ -257,13 +257,12 @@ function retarget(el: HTMLElement, prefix: string) {
   return el;
 }
 
-const SOURCE: Row = { website: '', manual: 'Added by hand', import: 'Imported', sheet: 'Google Sheet' };
+const SOURCE: Row = { website: '', manual: 'Added by hand', import: 'Imported' };
 type LeadFilter = 'open' | 'closed' | 'deleted';
 let enqFilter: LeadFilter = 'open';
 
 async function enquiries(sub?: string) {
   if (sub === 'add') return addLeads();
-  if (sub === 'sheet') return sheetPanel();
   if (sub) return enquiryPage(sub);
   const base = sb.from('enquiries').select('id, name, urgent, status, source, preferred_at, flexible_window, created_at, deleted_at')
     .order('created_at', { ascending: false }).limit(2000);
@@ -289,13 +288,12 @@ async function enquiries(sub?: string) {
   };
   show(
     h('div', { class: 'row' }, h('h2', null, 'Leads'),
-      can('enquiries', 'add') && h('a', { class: 'btn', href: '#enquiries/add' }, 'Add / Import'),
-      can('enquiries', 'add') && h('a', { class: 'btn btn--quiet', href: '#enquiries/sheet' }, 'Google Sheet')),
+      can('enquiries', 'add') && h('a', { class: 'btn', href: '#enquiries/add' }, 'Add / Import')),
     h('nav', { class: 'chips', 'aria-label': 'Which leads' }, filters.map(([k, label]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(enqFilter === k), onclick: () => { enqFilter = k; enqPage = 0; enquiries(); } }, label))),
     h('p', { class: 'muted' }, intro[enqFilter]),
     !data.length && h('p', { class: 'empty' }, enqFilter === 'open'
-      ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import or a Google Sheet.'
+      ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import.'
       : enqFilter === 'closed' ? 'No closed leads.' : 'Nothing was deleted in the last 30 days.'),
     upcoming.length > 0 && [h('h3', null, 'Upcoming meetings'), h('ul', { class: 'list' }, pageOf(upcoming, enqPage).map(row))],
     pages > 1 && h('nav', { class: 'row pager', 'aria-label': 'Pages of upcoming meetings' },
@@ -522,68 +520,6 @@ function importPreview(work: HTMLElement, fileName: string, grid: string[][]) {
   };
   fill(work, h('h4', null, `Match the columns of ${fileName}`), h('div', { class: 'map-grid' }, selects), result);
   check();
-}
-
-// ----- Google Sheet (D104) -----
-async function sheetCall(body: Row) {
-  const res = await fetch('/api/admin/lead-sheet', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
-    body: JSON.stringify(body) }).catch(() => null);
-  const out = await res?.json().catch(() => null);
-  if (!res?.ok) { msg(out?.error ?? 'Could not reach the server. Check your connection and try again.'); return null; }
-  msg();
-  return out;
-}
-
-async function sheetPanel() {
-  const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
-  const s = await sheetCall({ action: 'status' });
-  if (!s) return show(back);
-  const st = s.status;
-  const summary = st && h('section', { class: 'item' }, h('h3', null, 'Last sync'),
-    h('p', null, `${when(st.last_sync_at)}: `, st.ok ? `${st.added} new lead${st.added === 1 ? '' : 's'} added, ${st.already} already in Leads, ${st.skipped} row${st.skipped === 1 ? '' : 's'} skipped.`
-      : h('strong', null, `Failed: ${st.error}`)),
-    st.problems?.length > 0 && h('ul', null, st.problems.map((p: Row) => h('li', null, `Row ${p.row}: ${p.problem}`))));
-  const syncNow = s.settings && btn('Sync now', async (ev?: Event) => {
-    const b = (ev?.currentTarget ?? null) as HTMLButtonElement | null;
-    if (b) b.disabled = true;
-    if (await sheetCall({ action: 'sync' })) sheetPanel(); else if (b) b.disabled = false;
-  }, false);
-  const founder = me.role === 'founder';
-  const setup = !s.service_email
-    ? h('p', { class: 'item' }, 'The Google service account isn’t set up yet. Follow the steps in docs/GOOGLE-SHEET-SYNC.md (Google Cloud, then the GOOGLE_SERVICE_ACCOUNT secret in Cloudflare).')
-    : founder && sheetConnectForm(s);
-  show(back, h('h2', null, 'Google Sheet'),
-    h('p', { class: 'muted' }, 'New rows in the sheet become leads every 15 minutes, tagged “Google Sheet”. Leads already here are never changed, and rows deleted from the sheet stay in Leads.'),
-    s.settings ? h('div', { class: 'item' }, h('p', null, 'Connected: ', h('strong', null, s.settings.label || `tab “${s.settings.tab}”`)),
-      h('div', { class: 'row' }, syncNow, founder && btn('Disconnect', async () => {
-        if (confirm('Stop syncing this sheet? Leads already added stay.') && (await sheetCall({ action: 'disconnect' }))) sheetPanel();
-      }))) : h('p', { class: 'empty' }, 'No sheet is connected.'),
-    summary, s.service_email && h('p', { class: 'help' }, 'Share the sheet with ', h('code', null, s.service_email), ' as Viewer.'), setup,
-    !founder && !s.settings && h('p', { class: 'muted' }, 'A founder connects the sheet.'));
-}
-
-function sheetConnectForm(s: Row) {
-  const area = h('div', { class: 'stack' });
-  const form = onSubmit(h('form', { class: 'form', novalidate: true },
-    h('h3', null, s.settings ? 'Change the sheet' : 'Connect a sheet'),
-    h('fieldset', null,
-      input({ name: 'link', label: 'Sheet link', required: true, max: 500, help: 'Copy it from the browser’s address bar while the sheet is open.' }, s.settings ? `https://docs.google.com/spreadsheets/d/${s.settings.sheet_id}` : '', {}),
-      input({ name: 'tab', label: 'Tab name', required: true, max: 100 }, s.settings?.tab ?? 'Sheet1', {}),
-      input({ name: 'label', label: 'Label shown on leads (optional)', max: 100 }, s.settings?.label ?? '', {})),
-    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Check connection'), area), async (f) => {
-    const t = await sheetCall({ action: 'test', link: f.link, tab: f.tab });
-    if (!t) return;
-    let mapping: Row = s.settings?.mapping ?? t.suggested;
-    const selects = FIELDS.map(([field, label]) => h('div', { class: 'field' }, h('label', { for: `sheet-${field}` }, field === 'name' ? 'Name (required)' : label),
-      opts([['', 'Not in this sheet'], ...t.headers.filter(Boolean).map((x: string) => [x, x] as [string, string])], mapping[field] ?? '', {
-        id: `sheet-${field}`, onchange: (ev: Event) => { mapping = { ...mapping, [field]: (ev.target as HTMLSelectElement).value }; } })));
-    fill(area, h('p', null, `Connected. ${t.headers.length} columns found.`), h('div', { class: 'map-grid' }, selects),
-      t.sample.length > 0 && table(t.headers, t.sample),
-      btn('Save and sync', async () => {
-        if (await sheetCall({ action: 'save', link: f.link, tab: f.tab, label: f.label, mapping: Object.fromEntries(Object.entries(mapping).filter(([, v]) => v)) })) sheetPanel();
-      }, false));
-  });
-  return form;
 }
 
 async function openProject(projectId: string) {
@@ -1653,7 +1589,7 @@ async function reportsPanel() {
     h('div', { class: 'stats' },
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
-    h('p', { class: 'muted' }, 'Emails go out every 15 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
+    h('p', { class: 'muted' }, 'Emails go out every 30 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
     h('h3', null, 'Recent emails'),
     table(['Queued', 'Type', 'To', 'Subject', 'Status'], (r[3].data ?? []).map((m: Row) => [when(m.created_at), KIND[m.kind] ?? m.kind, m.to_email, m.subject,
       m.status === 'failed' ? h('div', { class: 'row' }, h('span', { class: 'urgent' }, 'Failed'),
