@@ -136,6 +136,19 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   .canvas:focus { outline: none; border-color: var(--accent); }
   .start-row { display: flex; justify-content: flex-end; padding: 24px 0 8px; border-top: 1px solid var(--surface-2); }
   .btn--big { min-height: 56px; padding-inline: 32px; font-size: var(--step-lead); }
+  /* Projects and Clients (Admin v2 Addendum 2) */
+  a.proj-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; color: inherit; text-decoration: none; transition: background-color 150ms; }
+  a.proj-row:hover { background: var(--surface-2); }
+  .proj-main { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; }
+  .proj-main strong { overflow-wrap: anywhere; }
+  .proj-stage { display: inline-flex; align-items: center; gap: 8px; }
+  .proj-stage progress { width: 72px; height: 8px; accent-color: var(--accent); }
+  .admin .search { min-height: 44px; width: 100%; max-width: 420px; padding: 0 14px; border: 0; background: var(--surface); color: var(--ink); font: inherit; }
+  .stages { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+  .stages li { padding: 4px 12px; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: var(--step-small); }
+  .stages li.done { color: var(--ink); }
+  .stages li.now { background: var(--ink); color: var(--bg); font-weight: 500; }
+  .plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
   .map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
   code { overflow-wrap: anywhere; }
   @media (max-width: 640px) { a.enq-row { grid-template-columns: minmax(0, 1fr) auto; } a.enq-row .enq-when { grid-column: 1 / -1; } }
