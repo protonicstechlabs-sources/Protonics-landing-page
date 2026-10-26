@@ -50,6 +50,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await db.exec(`update projects set customer_id = 'c0000000-0000-0000-0000-000000000001' where customer_id = 'c0000000-0000-0000-0000-000000000002';
                    delete from customers where id = 'c0000000-0000-0000-0000-000000000002';`);
     await db.exec(sql('0013_enquiry_admin_contract.sql'));
+    await db.exec(sql('0014_team.sql'));
     const after = await snapshot();
     expect(after.map((p) => [p.title, p.status, p.legacy_status])).toEqual([
       ['p-active', 'approved', 'active'], ['p-cancelled', 'refund_requested', 'cancelled'], ['p-delivered', 'trial', 'delivered'],
@@ -61,6 +62,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await expect(db.exec(`insert into customers (name, email) values ('Dup', 'A@SHOP.test')`)).rejects.toThrow(/customers_email/);
 
     // Rollbacks: 0013's, then 0011's, bring the old statuses and rules back.
+    await db.exec(rollback('0014_team_rollback.sql'));
     await db.exec(rollback('0013_enquiry_admin_contract_rollback.sql'));
     expect((await snapshot()).map((p) => [p.title, p.status])).toEqual(before.map((p) => [p.title, p.status]));
     await db.exec(rollback('0012_leads_crm_rollback.sql'));
