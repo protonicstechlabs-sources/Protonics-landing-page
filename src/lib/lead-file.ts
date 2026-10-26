@@ -51,7 +51,7 @@ async function unzip(bytes: Uint8Array) {
     files.set(name, async () => {
       if (method === 0) return new TextDecoder().decode(data);
       if (method !== 8) throw new Error('This .xlsx file uses compression that can’t be read here. Save it again from Excel.');
-      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      const stream = new Blob([new Uint8Array(data)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       return new Response(stream).text();
     });
     p += 46 + nameLen + extra + comment;

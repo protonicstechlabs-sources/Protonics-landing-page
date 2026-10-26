@@ -3,7 +3,7 @@ import { nextMeeting, orderEnquiries, pageOf } from '../src/lib/enquiry-list';
 import { finalAmount, statusLabel, STATUS_CHOICES } from '../src/lib/money';
 
 const NOW = Date.parse('2026-10-26T06:00:00Z');
-const e = (id, preferred_at, extra = {}) => ({ id, name: id, preferred_at, flexible_window: null, ...extra });
+const e = (id, preferred_at, extra = {}) => ({ id, name: id, preferred_at, flexible_window: null, created_at: '2026-10-01T00:00:00Z', ...extra });
 
 describe('enquiry list order (Admin v2 FR-301)', () => {
   it('uses the next upcoming meeting across the original time, reschedules and extra meetings', () => {
@@ -13,10 +13,12 @@ describe('enquiry list order (Admin v2 FR-301)', () => {
   });
   it('lists upcoming soonest first; past ones go to Earlier, latest first; time-window-only enquiries last', () => {
     const rows = [e('past-old', '2026-09-01T05:00:00Z'), e('later', '2026-11-05T05:00:00Z'), e('window', null, { flexible_window: 'evenings' }),
-      e('soon', '2026-10-27T05:00:00Z'), e('past-new', '2026-10-20T05:00:00Z'), e('moved-up', '2026-12-01T05:00:00Z')];
+      e('soon', '2026-10-27T05:00:00Z'), e('past-new', '2026-10-20T05:00:00Z'), e('moved-up', '2026-12-01T05:00:00Z'),
+      e('imported-old', null, { created_at: '2026-10-01T00:00:00Z' }), e('imported-new', null, { created_at: '2026-10-25T00:00:00Z' })];
     const meetings = [{ enquiry_id: 'moved-up', at: '2026-10-28T05:00:00Z' }];
-    const { upcoming, earlier } = orderEnquiries(rows, meetings, NOW);
+    const { upcoming, none, earlier } = orderEnquiries(rows, meetings, NOW);
     expect(upcoming.map((r) => r.id)).toEqual(['soon', 'moved-up', 'later']);
+    expect(none.map((r) => r.id)).toEqual(['imported-new', 'imported-old']);   // added or imported leads: no meeting yet, newest first
     expect(earlier.map((r) => r.id)).toEqual(['past-new', 'past-old', 'window']);
     expect(upcoming[1].next).toBe('2026-10-28T05:00:00Z');
   });

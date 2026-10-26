@@ -130,6 +130,14 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   .team-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   .final { font-weight: 600; font-variant-numeric: tabular-nums; }
   .empty { padding: var(--pad); background: var(--surface); }
+  .enq-tags { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .canvas { width: 100%; min-height: 320px; padding: 16px; border: 2px solid transparent; background: var(--bg); color: var(--ink);
+    font: inherit; line-height: 1.6; resize: vertical; }
+  .canvas:focus { outline: none; border-color: var(--accent); }
+  .start-row { display: flex; justify-content: flex-end; padding: 24px 0 8px; border-top: 1px solid var(--surface-2); }
+  .btn--big { min-height: 56px; padding-inline: 32px; font-size: var(--step-lead); }
+  .map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+  code { overflow-wrap: anywhere; }
   @media (max-width: 640px) { a.enq-row { grid-template-columns: minmax(0, 1fr) auto; } a.enq-row .enq-when { grid-column: 1 / -1; } }
   .admin .field input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
   .admin .check { display: flex; gap: 10px; align-items: center; font-weight: 500; }
