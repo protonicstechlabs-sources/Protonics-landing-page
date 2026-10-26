@@ -135,3 +135,20 @@ export function parsePaymentsCsv(text: string, projects: { id: string; title: st
     return dup ? { line, status: 'duplicate' as const, reason: 'Already recorded.', row } : { line, status: 'new' as const, row };
   });
 }
+
+// Project setup (Admin v2 FR-303, FR-604): the final amount the 20/30/50 stages use. Same rounding as the
+// database check projects_final_price (to the paisa).
+export const finalAmount = (quoted: number, discountPct: number) => quoted - Math.round((quoted * discountPct) / 100);
+
+// Project statuses (D95). "Delivered" is saved as 'trial': delivery starts the trial at once. The old statuses
+// are named until migration 0012 moves them over.
+export const STATUS_CHOICES: [string, string][] = [
+  ['proposal', 'Proposal (quote sent)'], ['approved', 'Project approved'], ['design_approved', 'Design approved'],
+  ['trial', 'Delivered: ongoing trial'], ['successful', 'Project successful'], ['refund_requested', 'Applied for cancellation and refund'],
+];
+const OLD_STATUSES: Record<string, string> = { active: 'Active', delivered: 'Delivered', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled' };
+export const statusLabel = (s: string) =>
+  STATUS_CHOICES.find(([v]) => v === s)?.[1] ?? (OLD_STATUSES[s] ? `${OLD_STATUSES[s]} (old status)` : s);
+// Projects that are over: no further payments are due, and they leave staff reports.
+export const isClosed = (s: string) => ['refund_requested', 'rejected', 'cancelled'].includes(s);
+export const isDone = (s: string) => ['successful', 'completed'].includes(s);
