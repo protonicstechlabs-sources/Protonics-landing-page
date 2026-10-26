@@ -4,6 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PERMS } from '../src/lib/permissions';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const ids = {
@@ -147,7 +148,7 @@ describe('staff permissions', () => {
     expect((await as('employee', 'select * from audit_log')).rows).toHaveLength(0);
   });
   it('employee with catalog:edit can edit a draft but still not publish it', async () => {
-    await db.query(`update staff set perms = perms || '{catalog:edit}' where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{catalog:view,catalog:edit}' where user_id = $1`, [ids.employee]);
     const r = await as('employee', `update offerings set summary = 'x' where slug = 'draft-svc' returning id`);
     expect(r.rows).toHaveLength(1);
     expect(await fails(as('employee', `update offerings set publish_at = now() where slug = 'draft-svc'`))).toMatch(/not_allowed_to_publish/);
@@ -261,7 +262,7 @@ describe('admin portal rules', () => {
   const post = (slug) => as('founder', `insert into work_posts (slug, title, body) values ($1, 'T', 'B') returning id`, [slug]).then((r) => r.rows[0].id);
 
   it('employee cannot create a published or scheduled item, or open downloads', async () => {
-    await db.query(`update staff set perms = perms || '{work:add,work:edit,catalog:add}' where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{work:view,work:add,work:edit,catalog:add}' where user_id = $1`, [ids.employee]);
     expect(await fails(as('employee', `insert into work_posts (slug, title, body, publish_at) values ('e1', 'T', 'B', now() + interval '1 day')`))).toMatch(/row-level security|not_allowed/);
     expect(await fails(as('employee', `insert into offerings (kind, slug, name, product_type, action, downloads_at) values ('product', 'e2', 'P', 'software', 'download', now())`))).toMatch(/not_allowed_to_publish/);
     expect((await as('employee', `insert into work_posts (slug, title, body) values ('e3', 'T', 'B') returning id`)).rows).toHaveLength(1);
@@ -317,12 +318,12 @@ describe('employees', () => {
     expect(await fails(as('cofounder', `update staff set role = 'founder' where user_id = $1`, [E2]))).toMatch(/row-level security/);
     expect((await as('founder', `delete from staff where user_id = $1 returning user_id`, [E2])).rows).toHaveLength(0);
   });
-  it('an employee given employees:manage still cannot change their own row', async () => {
-    await db.query(`update staff set perms = perms || '{employees:manage}' where user_id = $1`, [ids.employee]);
+  it('an employee given employees:edit still cannot change their own row', async () => {
+    await db.query(`update staff set perms = perms || '{employees:edit}' where user_id = $1`, [ids.employee]);
     expect((await as('employee', `update staff set perms = '{history:view}' where user_id = $1 returning user_id`, [ids.employee])).rows).toHaveLength(0);
-    await db.query(`update staff set perms = array_remove(perms, 'employees:manage') where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = array_remove(perms, 'employees:edit') where user_id = $1`, [ids.employee]);
   });
-  it('an employee without employees:manage cannot add staff', async () => {
+  it('an employee without employees:add cannot add staff', async () => {
     expect(await fails(as('employee', `insert into staff (user_id, role, name) values ($1, 'employee', 'X')`, [ids.customer]))).toMatch(/row-level security/);
   });
 });
@@ -461,7 +462,7 @@ describe('money (slice 10)', () => {
   });
   it('only founders change a service’s payment policy; existing project terms never change with it', async () => {
     const live = (await db.query(`select id from offerings where slug = 'live-svc'`)).rows[0].id;
-    await db.query(`update staff set perms = perms || '{catalog:edit}' where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{catalog:view,catalog:edit}' where user_id = $1`, [ids.employee]);
     expect(await fails(as('employee', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": false, "advancePct": 30}')`, [live]))).toMatch(/row-level security/);
     await as('cofounder', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": true, "trialDays": 21, "balanceDays": 5}')`, [live]);
     expect((await as('founder', `select terms->>'trialDays' as d from projects where id = $1`, [P])).rows[0].d).toBe('14');
@@ -640,7 +641,7 @@ describe('emails, reports and analytics (slice 12)', () => {
 
   it('employee reports are off by default and only the founders turn them on', async () => {
     expect((await Q(`select report from staff where user_id = $1`, [ids.employee])).rows[0].report).toBe('off');
-    await db.query(`update staff set perms = perms || '{employees:view,employees:manage}' where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{employees:view,employees:edit}' where user_id = $1`, [ids.employee]);
     const other = '00000000-0000-0000-0000-000000000009';
     await Q(`insert into auth.users (id, email) values ($1, 'e2@promote.test')`, [other]);
     await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'E2')`, [other]);
@@ -648,7 +649,7 @@ describe('emails, reports and analytics (slice 12)', () => {
     await as('cofounder', `update staff set report = 'limited' where user_id = $1`, [other]);
     const rec = (await as('service', `select name, mode from report_recipients() order by name`)).rows;
     expect(rec).toEqual([{ name: 'C', mode: 'complete' }, { name: 'E2', mode: 'limited' }, { name: 'F', mode: 'complete' }]);
-    await db.query(`update staff set perms = array_remove(array_remove(perms, 'employees:manage'), 'employees:view') where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = array_remove(array_remove(perms, 'employees:edit'), 'employees:view') where user_id = $1`, [ids.employee]);
   });
   it('the daily report is built from records: founders and the server only', async () => {
     const day = (await Q(`select (now() at time zone 'Asia/Kolkata')::date::text d`)).rows[0].d;
@@ -1419,5 +1420,160 @@ describe('team permissions, scopes and employees (Admin v2 Addendum 2, migration
     await Q(`update staff set scopes = '{"projects": "mine", "clients": "mine"}' where user_id = $1`, [ids.founder]);
     expect(await count('founder', 'projects')).toBe((await Q(`select count(*)::int n from projects`)).rows[0].n);
     await Q(`update staff set scopes = '{}' where user_id = $1`, [ids.founder]);
+  });
+});
+
+describe('every box in the permission grid is checked by the database (migration 0015)', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const set = (list, scopes = {}) => Q(`update staff set perms = $2, scopes = $3 where user_id = $1`, [ids.employee, list, JSON.stringify(scopes)]);
+  // Allowed = the statement ran and returned something (a count above 0, a changed row, or a function result).
+  const ok = (sql, p) => as('employee', sql, p).then((r) => r.rows.length > 0 && r.rows[0].n !== 0, () => false);
+  const id = async (sql, p) => (await Q(sql, p)).rows[0].id;
+  let n = 0;
+  const slug = () => `grid-probe-${++n}`;
+  const newStaff = async () => {
+    const u = `00000000-0000-0000-0000-${String(700000000000 + ++n)}`;
+    await Q(`insert into auth.users (id, email) values ($1, $2)`, [u, `${slug()}@promote.test`]);
+    return u;
+  };
+  let lead, cust, proj, offering, post, version, expense, sub, event, other;
+  beforeAll(async () => {
+    lead = await id(`insert into enquiries (name, phone, source) values ('Grid lead', '98400 70001', 'manual') returning id`);
+    cust = await id(`insert into customers (name) values ('Grid client') returning id`);
+    proj = await id(`insert into projects (customer_id, title) values ($1, 'Grid project') returning id`, [cust]);
+    offering = await id(`insert into offerings (kind, slug, name) values ('service', 'grid-draft', 'Grid draft') returning id`);
+    post = await id(`insert into work_posts (slug, title, body) values ('grid-post', 'Grid post', '') returning id`);
+    version = await id(`insert into page_versions (page, sections, publish_at) values ('home', '[]', now() + interval '7 days') returning id`);
+    await Q(`insert into page_drafts (page, sections) values ('home', '[]') on conflict do nothing`);
+    expense = await id(`insert into expenses (category, amount, spent_on) values ('Grid', 100, '2026-10-01') returning id`);
+    sub = await id(`insert into subscriptions (customer_id, title, amount, interval, bill_timing, starts_on, grace_days) values ($1, 'Grid plan', 100, 'monthly', 'before', '2026-10-01', 5) returning id`, [cust]);
+    event = await id(`insert into events (kind) values ('view') returning id`);
+    other = await newStaff();
+    await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'Grid other')`, [other]);
+  });
+  afterAll(() => set('{reviews:view,reviews:approve}'));
+
+  // [boxes always given (to see the row), the action] for every box the grid offers.
+  const probes = {
+    'enquiries:view': [[], () => ok(`select count(*)::int n from enquiries where id = $1`, [lead])],
+    'enquiries:add': [[], () => ok(`select add_leads('[{"name": "Probe", "phone": "98400 70002"}]', 'manual', '', true)`)],
+    'enquiries:edit': [['enquiries:view'], () => ok(`update enquiries set status = 'reviewing' where id = $1 returning id`, [lead])],
+    'enquiries:delete': [['enquiries:view'], async () => ok(`select delete_enquiry($1, 'probe')`,
+      [await id(`insert into enquiries (name, phone, source) values ('Probe', '98400 70003', 'manual') returning id`)])],
+    'projects:view': [[], () => ok(`select count(*)::int n from projects where id = $1`, [proj])],
+    'projects:add': [['projects:view'], () => ok(`insert into projects (customer_id, title) values ($1, 'Probe') returning id`, [cust])],
+    'projects:edit': [['projects:view'], () => ok(`update projects set notes = 'probe' where id = $1 returning id`, [proj])],
+    'projects:delete': [['projects:view'], async () => ok(`delete from projects where id = $1 returning id`,
+      [await id(`insert into projects (customer_id, title) values ($1, 'Probe') returning id`, [cust])])],
+    'clients:view': [[], () => ok(`select count(*)::int n from customers where id = $1`, [cust])],
+    'clients:add': [['clients:view'], () => ok(`insert into customers (name) values ('Probe') returning id`)],
+    'clients:edit': [['clients:view'], () => ok(`update customers set notes = 'probe' where id = $1 returning id`, [cust])],
+    'clients:delete': [['clients:view'], async () => ok(`delete from customers where id = $1 returning id`, [await id(`insert into customers (name) values ('Probe') returning id`)])],
+    'reviews:view': [[], () => ok(`select count(*)::int n from reviews`)],
+    'reviews:approve': [['reviews:view'], async () => ok(`update reviews set status = 'approved' where id = $1 returning id`,
+      [await id(`insert into reviews (name, email, rating, body) values ('Probe', 'probe@example.com', 5, 'Probe') returning id`)])],
+    'reviews:delete': [['reviews:view'], async () => ok(`delete from reviews where id = $1 returning id`,
+      [await id(`insert into reviews (name, email, rating, body) values ('Probe', 'probe@example.com', 5, 'Probe') returning id`)])],
+    'catalog:view': [[], () => ok(`select count(*)::int n from offerings where id = $1`, [offering])],
+    'catalog:add': [['catalog:view'], () => ok(`insert into offerings (kind, slug, name) values ('service', $1, 'Probe') returning id`, [slug()])],
+    'catalog:edit': [['catalog:view'], () => ok(`update offerings set name = 'Grid draft' where id = $1 returning id`, [offering])],
+    'catalog:delete': [['catalog:view'], async () => ok(`delete from offerings where id = $1 returning id`,
+      [await id(`insert into offerings (kind, slug, name) values ('service', $1, 'Probe') returning id`, [slug()])])],
+    'work:view': [[], () => ok(`select count(*)::int n from work_posts where id = $1`, [post])],
+    'work:add': [['work:view'], () => ok(`insert into work_posts (slug, title, body) values ($1, 'Probe', '') returning id`, [slug()])],
+    'work:edit': [['work:view'], () => ok(`update work_posts set title = 'Grid post' where id = $1 returning id`, [post])],
+    'work:delete': [['work:view'], async () => ok(`delete from work_posts where id = $1 returning id`,
+      [await id(`insert into work_posts (slug, title, body) values ($1, 'Probe', '') returning id`, [slug()])])],
+    'editor:view': [[], () => ok(`select count(*)::int n from page_versions where id = $1`, [version])],
+    'editor:edit': [['editor:view'], () => ok(`update page_drafts set sections = '[]' where page = 'home' returning page`)],
+    'finance:view': [[], () => ok(`select count(*)::int n from expenses where id = $1`, [expense])],
+    'finance:add': [['finance:view'], () => ok(`insert into expenses (category, amount, spent_on) values ('Probe', 100, '2026-10-01') returning id`)],
+    'finance:edit': [['finance:view'], () => ok(`update expenses set note = 'probe' where id = $1 returning id`, [expense])],
+    'finance:delete': [['finance:view'], async () => ok(`delete from expenses where id = $1 returning id`,
+      [await id(`insert into expenses (category, amount, spent_on) values ('Probe', 100, '2026-10-01') returning id`)])],
+    'finance:approve': [['finance:view'], async () => ok(`update billing_tasks set status = 'cancelled' where id = $1 returning id`,
+      [await id(`insert into billing_tasks (kind, subscription_id) values ('suspend', $1) returning id`, [sub])])],
+    'analytics:view': [[], () => ok(`select count(*)::int n from events where id = $1`, [event])],
+    'employees:view': [[], () => ok(`select count(*)::int n from staff where user_id = $1`, [other])],
+    'employees:add': [['employees:view'], async () => ok(`insert into staff (user_id, role, name) values ($1, 'employee', 'Probe') returning user_id`, [await newStaff()])],
+    'employees:edit': [['employees:view'], () => ok(`update staff set name = 'Grid other' where user_id = $1 returning user_id`, [other])],
+    'employees:delete': [['employees:view'], async () => {
+      const u = await newStaff();
+      await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'Probe')`, [u]);
+      return ok(`update staff set deleted_at = now() where user_id = $1 returning user_id`, [u]);
+    }],
+    'history:view': [[], () => ok(`select count(*)::int n from audit_log`)],
+  };
+
+  it('the grid, the database and these checks list exactly the same boxes', async () => {
+    const inDb = (await Q(`select unnest(valid_perms()) p`)).rows.map((r) => r.p).sort();
+    expect([...PERMS].sort()).toEqual(inDb);
+    expect(Object.keys(probes).sort()).toEqual(inDb);
+  });
+
+  it.each(PERMS)('%s: ticked allows it; unticked blocks it in the database', async (perm) => {
+    const [base, run] = probes[perm];
+    await set([...base, perm]);
+    expect(await run()).toBe(true);
+    await set(base);
+    expect(await run()).toBe(false);
+  });
+
+  it('a box the grid greys out can’t be stored, and employees still never publish', async () => {
+    for (const bad of ['{history:add}', '{analytics:edit}', '{catalog:publish}', '{employees:manage}', '{reviews:add}']) {
+      expect(await fails(set(bad))).toMatch(/staff_perms_valid/);
+    }
+    await set('{catalog:view,catalog:edit}');
+    expect(await fails(as('employee', `update offerings set publish_at = now() where id = $1`, [offering]))).toMatch(/not_allowed_to_publish/);
+  });
+
+  it('employees: Edit can’t delete, and Delete can’t edit anything else', async () => {
+    const u = await newStaff();
+    await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'Split')`, [u]);
+    await set('{employees:view,employees:edit}');
+    expect(await fails(as('employee', `update staff set deleted_at = now() where user_id = $1`, [u]))).toMatch(/not_allowed/);
+    await set('{employees:view,employees:delete}');
+    expect(await fails(as('employee', `update staff set name = 'Renamed' where user_id = $1`, [u]))).toMatch(/not_allowed/);
+    expect((await as('employee', `update staff set deleted_at = now() where user_id = $1 returning user_id`, [u])).rows).toHaveLength(1);
+  });
+
+  it('leads, "only assigned to them": sees, changes and works on only their leads; a lead they add is theirs', async () => {
+    const mine = await id(`insert into enquiries (name, phone, source, assigned_to) values ('Mine', '98400 70011', 'manual', $1) returning id`, [ids.employee]);
+    const notMine = await id(`insert into enquiries (name, phone, source) values ('Not mine', '98400 70012', 'manual') returning id`);
+    await set('{enquiries:view,enquiries:add,enquiries:edit}', { enquiries: 'mine' });
+    const seen = (await as('employee', `select id from enquiries`)).rows.map((r) => r.id);
+    expect(seen).toContain(mine);
+    expect(seen).not.toContain(notMine);
+    expect((await as('employee', `update enquiries set status = 'contacted' where id = $1 returning id`, [notMine])).rows).toHaveLength(0);
+    expect((await as('employee', `update enquiries set status = 'contacted' where id = $1 returning id`, [mine])).rows).toHaveLength(1);
+    const later = new Date(Date.now() + 72 * 3600e3).toISOString();
+    expect(await fails(as('employee', `select reschedule_enquiry($1, 'call', $2)`, [notMine, later]))).toMatch(/not_allowed/);
+    expect(await fails(as('employee', `insert into enquiry_notes (enquiry_id, body) values ($1, 'x')`, [notMine]))).toMatch(/not_allowed/);
+    await set('{enquiries:view,enquiries:add,enquiries:edit,enquiries:delete}', { enquiries: 'mine' });
+    expect(await fails(as('employee', `select delete_enquiry($1, 'not mine')`, [notMine]))).toMatch(/not_allowed/);   // functions too
+    await as('employee', `insert into enquiry_notes (enquiry_id, body) values ($1, 'called')`, [mine]);
+    await Q(`insert into enquiry_notes (enquiry_id, body) values ($1, 'founder note')`, [notMine]);
+    expect((await as('employee', `select count(*)::int n from enquiry_notes where enquiry_id = $1`, [notMine])).rows[0].n).toBe(0);
+
+    await as('employee', `select add_leads('[{"name": "Added by me", "phone": "98400 70013"}]', 'manual', '', false)`);
+    expect((await Q(`select assigned_to from enquiries where name = 'Added by me'`)).rows[0].assigned_to).toBe(ids.employee);
+
+    // Handing a lead to someone else is for people who see all leads (the row would vanish from their own view).
+    expect(await fails(as('employee', `update enquiries set assigned_to = $2 where id = $1`, [mine, ids.founder]))).toMatch(/row-level security/);
+    await set('{enquiries:view,enquiries:edit}');
+    expect((await as('employee', `update enquiries set assigned_to = $2 where id = $1 returning id`, [notMine, ids.employee])).rows).toHaveLength(1);
+
+    await set('{enquiries:view}');   // "All", without edit
+    expect((await as('employee', `select count(*)::int n from enquiries where id = any ($1)`, [[mine, notMine]])).rows[0].n).toBe(2);
+    expect((await as('employee', `update enquiries set assigned_to = $2 where id = $1 returning id`, [notMine, ids.founder])).rows).toHaveLength(0);
+  });
+
+  it('leads: the limited daily report counts only the leads someone may see', async () => {
+    await as('service', `select submit_enquiry($1, 'ip-grid') as id`, [enquiry({ flexible_window: '', requirements: 'x', preferred_at: new Date(Date.now() + 48 * 3600e3).toISOString() })]);
+    const today = `select report_limited((now() at time zone 'Asia/Kolkata')::date, $1) r`;
+    await set('{enquiries:view}', { enquiries: 'mine' });
+    expect((await as('service', today, [ids.employee])).rows[0].r.enquiries).toBe(0);
+    await set('{enquiries:view}');
+    expect((await as('service', today, [ids.employee])).rows[0].r.enquiries).toBeGreaterThan(0);
   });
 });
