@@ -671,8 +671,8 @@ describe('emails, reports and analytics (slice 12)', () => {
     const C = '50000000-0000-0000-0000-000000000001';
     await as('founder', `insert into customers (id, name, email) values ($1, 'Kiran', 'kiran@example.com')`, [C]);
     await as('founder', `insert into projects (customer_id, title, status, delivered_on, offering_ids) values
-      ($1, 'Shop site', 'delivered', '2026-05-10', '{}'), ($1, 'Refunded app', 'delivered', '2026-05-10', '{}'),
-      ($1, 'Rejected bot', 'rejected', '2026-05-10', '{}'), ($1, 'Old site', 'completed', '2026-01-10', '{}')`, [C]);
+      ($1, 'Shop site', 'trial', '2026-05-10', '{}'), ($1, 'Refunded app', 'trial', '2026-05-10', '{}'),
+      ($1, 'Rejected bot', 'refund_requested', '2026-05-10', '{}'), ($1, 'Old site', 'successful', '2026-01-10', '{}')`, [C]);
     const refunded = (await Q(`select id from projects where title = 'Refunded app'`)).rows[0].id;
     await as('founder', `insert into payments (project_id, kind, amount, method, paid_on) values ($1, 'refund', 1000, 'upi', '2026-05-20')`, [refunded]);
     expect((await as('service', `select queue_review_requests('2026-06-09') n`)).rows[0].n).toBe(0);
@@ -1037,5 +1037,177 @@ describe('enquiry form v2 (Admin v2 Slice 2, migration 0010)', () => {
   });
   it('the database refuses unknown meeting types', async () => {
     expect(await fails(as('service', `select submit_enquiry($1, 'ip-v2g')`, [v2({ meeting_type: 'video' })]))).toMatch(/check constraint/);
+  });
+});
+
+describe('admin enquiries, conversion and client portal (Admin v2 Slice 3, migration 0011)', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const h = (n) => new Date(Date.now() + n * 3600e3).toISOString();
+  const newEnquiry = async (ip, extra = {}) => (await as('service', `select submit_enquiry($1, $2) as id`,
+    [enquiry({ flexible_window: '', requirements: 'Booking bot', preferred_at: h(48), ...extra }), ip])).rows[0].id;
+  const C2 = '00000000-0000-0000-0000-0000000000d2', C3 = '00000000-0000-0000-0000-0000000000d3';
+  beforeAll(async () => {
+    ids.client2 = C2; ids.client3 = C3;
+    await Q(`insert into auth.users (id, email, email_confirmed_at) values ($1, 'two@client.test', now()), ($2, 'three@client.test', now())`, [C2, C3]);
+    await Q(`insert into logins (user_id, session_id) values ($1, $2), ($3, $4)`, [C2, session('client2'), C3, session('client3')]);
+    await Q(`insert into consents (user_id, form, policy_version, adult) values ($1, 'signup', 't', true), ($2, 'signup', 't', true)`, [C2, C3]);
+  });
+
+  it('notes: staff with edit add them under their own name; they can never be changed or deleted', async () => {
+    const id = await newEnquiry('ip-s3a');
+    await as('founder', `insert into enquiry_notes (enquiry_id, body) values ($1, 'Called, no answer')`, [id]);
+    const { rows } = await as('founder', `select author, body from enquiry_notes where enquiry_id = $1`, [id]);
+    expect(rows).toEqual([{ author: ids.founder, body: 'Called, no answer' }]);
+    expect(await fails(as('founder', `insert into enquiry_notes (enquiry_id, body, author) values ($1, 'x', $2)`, [id, ids.cofounder]))).toMatch(/row-level security/);
+    expect(await fails(as('founder', `update enquiry_notes set body = 'y'`))).toMatch(/permission denied/);
+    expect(await fails(as('founder', `delete from enquiry_notes`))).toMatch(/permission denied/);
+    expect((await as('employee', `select * from enquiry_notes`)).rows).toHaveLength(0); // no enquiries permission
+    expect(await fails(as('anon', `select * from enquiry_notes`))).toMatch(/permission denied/);
+  });
+
+  it('staff change an enquiry status directly, but nothing else', async () => {
+    const id = await newEnquiry('ip-s3b');
+    await as('founder', `update enquiries set status = 'contacted' where id = $1`, [id]);
+    expect(await fails(as('founder', `update enquiries set deleted_at = now() where id = $1`, [id]))).toMatch(/permission denied/);
+    expect(await fails(as('founder', `update enquiries set email = 'x@y.z' where id = $1`, [id]))).toMatch(/permission denied/);
+  });
+
+  it('reschedule changes the type and time, sets Re-scheduled, and keeps the old time in a note', async () => {
+    const id = await newEnquiry('ip-s3c', { preferred_at: '2030-03-08T09:30:00Z' });
+    await as('founder', `select reschedule_enquiry($1, 'online', '2030-03-09T05:30:00Z')`, [id]);
+    expect((await Q(`select meeting_type, status from enquiries where id = $1`, [id])).rows[0]).toEqual({ meeting_type: 'online', status: 'rescheduled' });
+    expect((await Q(`select body from enquiry_notes where enquiry_id = $1`, [id])).rows[0].body)
+      .toBe('Rescheduled from Call, Fri 08 Mar, 03:00 PM IST to Online meeting, Sat 09 Mar, 11:00 AM IST.');
+    expect(await fails(as('employee', `select reschedule_enquiry($1, 'call', now())`, [id]))).toMatch(/not_allowed/);
+  });
+
+  it('one more meeting is added to the enquiry list', async () => {
+    const id = await newEnquiry('ip-s3d');
+    await as('founder', `insert into enquiry_meetings (enquiry_id, type, at) values ($1, 'in_person', $2)`, [id, h(100)]);
+    expect((await as('founder', `select type, created_by from enquiry_meetings where enquiry_id = $1`, [id])).rows)
+      .toEqual([{ type: 'in_person', created_by: ids.founder }]);
+    expect(await fails(as('founder', `insert into enquiry_meetings (enquiry_id, type, at) values ($1, 'video', now())`, [id]))).toMatch(/check constraint/);
+  });
+
+  it('delete as spam needs a reason, hides the enquiry, and can be undone for 30 days', async () => {
+    const id = await newEnquiry('ip-s3e');
+    expect(await fails(as('founder', `select delete_enquiry($1, '  ')`, [id]))).toMatch(/reason_required/);
+    expect(await fails(as('employee', `select delete_enquiry($1, 'spam')`, [id]))).toMatch(/not_allowed/);
+    await as('founder', `select delete_enquiry($1, 'Spam: crypto offer')`, [id]);
+    expect((await Q(`select deleted_by, deleted_reason from enquiries where id = $1`, [id])).rows[0]).toEqual({ deleted_by: ids.founder, deleted_reason: 'Spam: crypto offer' });
+    await as('founder', `select restore_enquiry($1)`, [id]);
+    expect((await Q(`select deleted_at from enquiries where id = $1`, [id])).rows[0].deleted_at).toBeNull();
+    await as('founder', `select delete_enquiry($1, 'Spam again')`, [id]);
+    await Q(`update enquiries set deleted_at = now() - interval '31 days' where id = $1`, [id]);
+    expect(await fails(as('founder', `select restore_enquiry($1)`, [id]))).toMatch(/not_found/);
+  });
+
+  const setup = (enquiryId, extra = {}) => JSON.stringify({ enquiry_id: enquiryId, match: 'new', title: 'Booking bot', description: 'They miss bookings',
+    requirements: 'Bot on WhatsApp', quoted_price: 1000000, discount_pct: 12.5, deliverables: ['Bot', ' ', 'Admin guide'],
+    approval_contact: { name: 'Meena', phone: '+91 98765 43210' }, extra: { gst: '33ABCDE1234F1Z5' }, notes: 'Internal: friend of Ravi',
+    team: [{ staff_id: ids.employee, fee: 200000, lead: true }], ...extra });
+
+  it('Start project makes the customer and the project in one step, with the final amount after discount', async () => {
+    const enq = await newEnquiry('ip-s3f', { email: 'two@client.test' });
+    const pid = (await as('founder', `select convert_enquiry($1) as id`, [setup(enq)])).rows[0].id;
+    const p = (await Q(`select p.*, c.email from projects p join customers c on c.id = p.customer_id where p.id = $1`, [pid])).rows[0];
+    expect(p).toMatchObject({ enquiry_id: enq, status: 'proposal', email: 'two@client.test', deliverables: ['Bot', 'Admin guide'], code_owner: 'client' });
+    expect([Number(p.quoted_price), Number(p.agreed_price)]).toEqual([1000000, 875000]);
+    expect((await Q(`select status from enquiries where id = $1`, [enq])).rows[0].status).toBe('converted');
+    const team = (await Q(`select staff_id, fee, is_lead from assignments where project_id = $1`, [pid])).rows;
+    expect(team.map((t) => [t.staff_id, Number(t.fee), t.is_lead])).toEqual([[ids.employee, 200000, true]]);
+    // Saving again creates nothing new
+    expect((await as('founder', `select convert_enquiry($1) as id`, [setup(enq)])).rows[0].id).toBe(pid);
+    expect((await Q(`select count(*)::int n from projects where enquiry_id = $1`, [enq])).rows[0].n).toBe(1);
+    // A converted enquiry can't be deleted as spam
+    expect(await fails(as('founder', `select delete_enquiry($1, 'x')`, [enq]))).toMatch(/converted/);
+  });
+
+  it('a returning email must be confirmed: same client, or a different person saved without that email', async () => {
+    const enq = await newEnquiry('ip-s3g', { email: 'Two@Client.test' });
+    expect(await fails(as('founder', `select convert_enquiry($1)`, [setup(enq)]))).toMatch(/customer_exists/);
+    const [{ id: cust }] = (await Q(`select id from customers where lower(email) = 'two@client.test'`)).rows;
+    const pid = (await as('founder', `select convert_enquiry($1) as id`, [setup(enq, { match: 'existing', customer_id: cust, title: 'Second project' })])).rows[0].id;
+    expect((await Q(`select customer_id from projects where id = $1`, [pid])).rows[0].customer_id).toBe(cust);
+    const enq2 = await newEnquiry('ip-s3h', { email: 'two@client.test' });
+    const pid2 = (await as('founder', `select convert_enquiry($1) as id`, [setup(enq2, { match: 'different_person', title: 'Stranger' })])).rows[0].id;
+    expect((await Q(`select c.email, c.notes from projects p join customers c on c.id = p.customer_id where p.id = $1`, [pid2])).rows[0])
+      .toMatchObject({ email: null, notes: expect.stringMatching(/different person/) });
+  });
+
+  it('only staff who can add money records can start a project', async () => {
+    const enq = await newEnquiry('ip-s3i');
+    const before = (await Q(`select perms from staff where user_id = $1`, [ids.employee])).rows[0].perms;
+    await Q(`update staff set perms = '{enquiries:view,enquiries:edit}' where user_id = $1`, [ids.employee]);
+    expect(await fails(as('employee', `select convert_enquiry($1)`, [setup(enq)]))).toMatch(/not_allowed/);
+    expect(await fails(as('anon', `select convert_enquiry($1)`, [setup(enq)]))).toMatch(/permission denied/);
+    await Q(`update staff set perms = $2 where user_id = $1`, [ids.employee, before]);
+  });
+
+  it('the final amount always matches the quote and discount', async () => {
+    const [{ id }] = (await Q(`select id from projects where title = 'Booking bot' limit 1`)).rows;
+    expect(await fails(Q(`update projects set agreed_price = 1 where id = $1`, [id]))).toMatch(/projects_final_price/);
+  });
+
+  it('status changes fill in the dates the payment schedule uses; Delivered starts the trial', async () => {
+    const [{ id }] = (await Q(`select id from projects where title = 'Booking bot' limit 1`)).rows;
+    await as('founder', `update projects set status = 'approved' where id = $1`, [id]);
+    await as('founder', `update projects set status = 'trial' where id = $1`, [id]);
+    const p = (await Q(`select started_on, design_approved_on, delivered_on, completed_on from projects where id = $1`, [id])).rows[0];
+    expect(p.started_on && p.design_approved_on && p.delivered_on).toBeTruthy();
+    expect(p.completed_on).toBeNull();
+    await as('founder', `update projects set status = 'successful' where id = $1`, [id]);
+    expect((await Q(`select completed_on from projects where id = $1`, [id])).rows[0].completed_on).toBeTruthy();
+  });
+
+  it('after 0012 only the new statuses are accepted, and one customer per email', async () => {
+    const [{ id }] = (await Q(`select id from projects where title = 'Second project' limit 1`)).rows;
+    expect(await fails(as('founder', `update projects set status = 'active' where id = $1`, [id]))).toMatch(/projects_status_check/);
+    expect(await fails(Q(`insert into customers (name, email) values ('Dup', 'TWO@client.test')`))).toMatch(/customers_email/);
+  });
+
+  it('client portal: a client sees only their own projects, and never internal fields', async () => {
+    const mine = (await as('client2', 'select client_projects() as j')).rows[0].j;
+    expect(mine.map((p) => p.title).sort()).toEqual(['Booking bot', 'Second project']);
+    const keys = Object.keys(mine[0]);
+    for (const hidden of ['notes', 'extra', 'approval_contact', 'customer_id', 'enquiry_id']) expect(keys).not.toContain(hidden);
+    expect(mine.find((p) => p.title === 'Booking bot')).toMatchObject({ agreed_price: 875000, requirements: 'Bot on WhatsApp' });
+    // The other client sees nothing, and can't read the tables directly
+    expect((await as('client3', 'select client_projects() as j')).rows[0].j).toEqual([]);
+    expect((await as('client3', 'select * from projects')).rows).toHaveLength(0);
+    expect((await as('client3', 'select * from customers')).rows).toHaveLength(0);
+    expect((await as('client3', 'select * from payments')).rows).toHaveLength(0);
+    // The stranger saved without the email isn't visible to the real client either
+    expect(mine.map((p) => p.title)).not.toContain('Stranger');
+  });
+
+  it('client portal: nothing without a finished sign-in, consent, or a confirmed email', async () => {
+    expect((await as('client2', 'select client_projects() as j', [], { session_id: '99999999-9999-9999-9999-999999999999' })).rows[0].j).toEqual([]);
+    await Q(`update auth.users set email_confirmed_at = null where id = $1`, [C2]);
+    expect((await as('client2', 'select client_projects() as j')).rows[0].j).toEqual([]);
+    await Q(`update auth.users set email_confirmed_at = now() where id = $1`, [C2]);
+    expect(await fails(as('anon', 'select client_projects()'))).toMatch(/permission denied/);
+  });
+
+  it('retention keeps converted enquiries and erases spam 30 days after deletion', async () => {
+    const spam = await newEnquiry('ip-s3j');
+    await as('founder', `select delete_enquiry($1, 'Spam')`, [spam]);
+    await Q(`update enquiries set deleted_at = now() - interval '31 days' where id = $1`, [spam]);
+    const converted = (await Q(`select count(*)::int n from enquiries where status = 'converted'`)).rows[0].n;
+    await Q(`update enquiries set created_at = now() - interval '2 years' where status = 'converted'`);
+    await Q(`update audit_log set at = now() - interval '2 years' where entity = 'enquiries'`);
+    await as('service', `select retention_tick(true)`);
+    expect((await Q(`select count(*)::int n from enquiries where id = $1`, [spam])).rows[0].n).toBe(0);
+    expect((await Q(`select count(*)::int n from enquiries where status = 'converted'`)).rows[0].n).toBe(converted);
+  });
+
+  it('a privacy erase still works for an enquiry with notes, meetings and a project', async () => {
+    const enq = await newEnquiry('ip-s3k', { email: 'erase.me@client.test' });
+    await as('founder', `insert into enquiry_notes (enquiry_id, body) values ($1, 'note')`, [enq]);
+    await as('founder', `insert into enquiry_meetings (enquiry_id, type, at) values ($1, 'call', now())`, [enq]);
+    const pid = (await as('founder', `select convert_enquiry($1) as id`, [setup(enq)])).rows[0].id;
+    await Q(`delete from enquiries where id = $1`, [enq]);
+    expect((await Q(`select enquiry_id from projects where id = $1`, [pid])).rows[0].enquiry_id).toBeNull();
+    expect((await Q(`select count(*)::int n from enquiry_notes where enquiry_id = $1`, [enq])).rows[0].n).toBe(0);
   });
 });
