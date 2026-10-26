@@ -1431,7 +1431,7 @@ async function reportsPanel() {
     h('div', { class: 'stats' },
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
-    h('p', { class: 'muted' }, 'Emails go out every 30 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
+    h('p', { class: 'muted' }, 'Emails go out every 15 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
     h('h3', null, 'Recent emails'),
     table(['Queued', 'Type', 'To', 'Subject', 'Status'], (r[3].data ?? []).map((m: Row) => [when(m.created_at), KIND[m.kind] ?? m.kind, m.to_email, m.subject,
       m.status === 'failed' ? h('div', { class: 'row' }, h('span', { class: 'urgent' }, 'Failed'),
