@@ -1,0 +1,8 @@
+﻿Name,Phone,Email,Business Name,Notes,Source
+"Priya, R",98400 11111,priya@cafe.test,Priya Cafe,"Met at expo
+wants a bot",JustDial
+Arun,,ARUN@shop.test,Arun Stores,,Referral
+Same phone,+91-98400-11111,,,,
+,98400 22222,,Nameless,,
+Bad email,,not-an-email,,,
+=HYPERLINK("http://x"),98400 33333,,"@risky",-2+3,Expo
