@@ -1250,6 +1250,7 @@ function paymentForm(projects: Row[], done: () => unknown) {
 
 function projectForm(m: Money, p: Row = {}) {
   const ro = !can('projects', p.id ? 'edit' : 'add');
+  const moneyOk = can('finance', 'view');
   const terms: Terms = p.terms ?? TRIAL_TERMS;
   const note = status();
   const date = (name: string, label: string) => input({ name, label, type: 'date' }, p[name], {});
@@ -1264,7 +1265,8 @@ function projectForm(m: Money, p: Row = {}) {
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Services and products'),
         h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
           h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (p.offering_ids ?? []).includes(o.id) }), o.name)))),
-      p.quoted_price != null
+      // Prices and terms are money: people without Money access neither see nor overwrite them.
+      !moneyOk ? null : p.quoted_price != null
         ? [input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, rupees(p.quoted_price), {}),
           input({ name: 'discount', label: 'Discount %', type: 'number' }, p.discount_pct ?? 0, {}),
           h('p', { class: 'help field--full' }, `Final amount ${inr(p.agreed_price)}: the quoted amount less the discount. The 20/30/50 stages use it.`)]
@@ -1275,7 +1277,7 @@ function projectForm(m: Money, p: Row = {}) {
       date('completed_on', 'Completed'), date('rejected_on', 'Rejected on'),
       num('support_months', 'Support (months)', p.support_months), num('revision_limit', 'Revisions included', p.revision_limit), num('revisions_used', 'Revisions used', p.revisions_used ?? 0),
       input({ name: 'notes', label: 'Notes (decisions agreed on WhatsApp, etc.)', type: 'textarea', max: 4000 }, p.notes, {})),
-    h('fieldset', { disabled: ro || !founderish() },
+    moneyOk && h('fieldset', { disabled: ro || !founderish() },
       h('legend', null, 'Accepted payment terms'),
       h('p', { class: 'help field--full' }, p.id ? 'Copied when the project was created; changing a service’s default never changes this.' : 'Filled from the chosen service’s default when saved.'),
       h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: terms.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
@@ -1289,20 +1291,20 @@ function projectForm(m: Money, p: Row = {}) {
   ), async (f, el) => {
     const offering_ids = new FormData(el).getAll('offering').map(String);
     // Projects set up from an enquiry keep quote and discount; the final amount follows from them (FR-303).
-    const quoted = p.quoted_price != null ? toPaise(f.quoted) : null;
+    const quoted = moneyOk && p.quoted_price != null ? toPaise(f.quoted) : null;
     const discount = Number(f.discount || 0);
-    if (p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
+    if (moneyOk && p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
     const price = quoted != null ? finalAmount(quoted, discount) : f.price?.trim() ? toPaise(f.price) : null;
     if (quoted == null && f.price?.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
     const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
     const out: Row = {
-      customer_id: f.customer_id, title: f.title.trim(), offering_ids, agreed_price: price, status: f.status,
+      customer_id: f.customer_id, title: f.title.trim(), offering_ids, ...(moneyOk ? { agreed_price: price } : {}), status: f.status,
       ...(quoted != null ? { quoted_price: quoted, discount_pct: discount } : {}),
       started_on: f.started_on || null, target_on: f.target_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
       completed_on: f.completed_on || null, rejected_on: f.rejected_on || null,
       support_months: n('support_months'), revision_limit: n('revision_limit'), revisions_used: n('revisions_used') ?? 0, notes: f.notes.trim() || null,
     };
-    if (founderish() && p.id) {
+    if (founderish() && moneyOk && p.id) {
       out.terms = { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct') } : {}) };
       if (!out.terms.trial && out.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
     }
