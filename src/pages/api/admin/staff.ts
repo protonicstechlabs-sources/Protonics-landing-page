@@ -9,11 +9,11 @@ const scopeOf = (v: unknown) => Object.fromEntries(['projects', 'clients'].map((
 
 // Adding an employee needs a login, and creating logins needs the service key, so this step runs here.
 // Who may do it is still decided by the database: the staff row is written with the caller's own token,
-// so row-level security checks employees:manage on a verified admin session and the history records who did it.
+// so row-level security checks employees:add on a verified admin session and the history records who did it.
 export const POST: APIRoute = async ({ request }) => {
   if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: 'The database is not connected yet.' }, 503);
   const me = userDb(request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '');
-  const { data: allowed } = await me.rpc('has_perm', { area: 'employees', action: 'manage' });
+  const { data: allowed } = await me.rpc('has_perm', { area: 'employees', action: 'add' });
   if (!allowed) return json({ error: 'You don’t have permission to add employees.' }, 403);
 
   const { name, email, password, perms, scopes } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -37,7 +37,7 @@ export const POST: APIRoute = async ({ request }) => {
   return json({ ok: true });
 };
 
-// Deleting an employee (Addendum 2, DECISIONS D107) removes their login but keeps the staff row, so their past
+// Deleting an employee (Addendum 2, DECISIONS D107; needs employees:delete, D110) removes their login but keeps the staff row, so their past
 // projects, pay, notes and History still say who did the work ("Former employee"). The row is marked first, with
 // the caller's own token, so row-level security decides and History records who did it; then the login goes.
 // A retry after a failed login removal finishes the job (the row is already marked, which the database reports).
@@ -46,7 +46,7 @@ export const DELETE: APIRoute = async ({ request }) => {
   if (!configured || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: 'The database is not connected yet.' }, 503);
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   const me = userDb(token);
-  const { data: allowed } = await me.rpc('has_perm', { area: 'employees', action: 'manage' });
+  const { data: allowed } = await me.rpc('has_perm', { area: 'employees', action: 'delete' });
   if (!allowed) return json({ error: 'You don’t have permission to delete employees.' }, 403);
 
   const { user_id: id } = (await request.json().catch(() => ({}))) as Record<string, unknown>;

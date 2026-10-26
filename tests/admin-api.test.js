@@ -54,6 +54,7 @@ describe('adding an employee with a scope (Addendum 2)', () => {
     const r = await call(addStaff, 'founder-token', { email: 'new@example.com', password: 'a long enough password', name: 'New', perms: ['projects:view'],
       scopes: { projects: 'mine', clients: 'everything', finance: 'mine' } });
     expect(r.status).toBe(200);
+    expect(JSON.parse(reqs.find((x) => x.url.includes('/rpc/has_perm')).body)).toEqual({ area: 'employees', action: 'add' });
     const insert = reqs.find((x) => x.url.includes('/rest/v1/staff') && x.method === 'POST');
     expect(JSON.parse(insert.body)).toMatchObject({ perms: ['projects:view'], scopes: { projects: 'mine', clients: 'all' } });
     expect(JSON.parse(insert.body).scopes).not.toHaveProperty('finance');
@@ -83,9 +84,10 @@ const del = (token, body) => removeStaff({ request: new Request('https://protoni
   .then(async (res) => ({ status: res.status, out: await res.json() }));
 
 describe('deleting an employee (Addendum 2): the login goes, their past work stays as a former employee', () => {
-  it('is refused without employees:manage, before anything changes', async () => {
+  it('is refused without employees:delete, before anything changes', async () => {
     for (const token of [undefined, 'customer-token', 'employee-without-manage']) expect((await del(token, { user_id: EMP })).status).toBe(403);
     expect(reqs.some((r) => r.method === 'PATCH' || r.method === 'DELETE')).toBe(false);
+    expect(JSON.parse(reqs.find((r) => r.url.includes('/rpc/has_perm')).body)).toEqual({ area: 'employees', action: 'delete' });
   });
   it('refuses a bad id and refuses deleting yourself', async () => {
     allowed = true;

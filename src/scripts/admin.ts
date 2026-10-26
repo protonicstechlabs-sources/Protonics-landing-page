@@ -8,6 +8,7 @@ import { STATUS_CHOICES, TRIAL_TERMS, addMonths, finalAmount, inr, isClosed, isD
 import { PAGE_SIZE, orderEnquiries, pageOf } from '../lib/enquiry-list';
 import { autoMap, checkRows, FIELDS, MAX_BYTES, MAX_ROWS, readLeadFile, toLeads } from '../lib/lead-file';
 import { deadlines, matchesSearch, stageOf } from '../lib/project-view';
+import { ACTIONS, AREAS, SCOPED, unavailable } from '../lib/permissions';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -45,22 +46,7 @@ const fromLocal = (v?: string) => (v ? new Date(`${v}:00+05:30`).toISOString() :
 const isLive = (r: Row) => r.publish_at && Date.parse(r.publish_at) <= Date.now();
 const state = (r: Row) => (!r.publish_at ? 'Draft' : isLive(r) ? 'Live' : `Scheduled · ${when(r.publish_at)}`);
 
-// ===== Permissions (mirror of has_perm in the migration) =====
-const AREAS: [string, string, string[]][] = [
-  ['enquiries', 'Leads', ['view', 'add', 'edit', 'delete']],
-  // Projects and Clients also have a scope: every record, or only the ones the person is assigned to (migration 0014).
-  ['projects', 'Projects', ['view', 'add', 'edit', 'delete']],
-  ['clients', 'Clients', ['view', 'add', 'edit', 'delete']],
-  ['reviews', 'Reviews', ['view', 'approve', 'delete']],
-  ['catalog', 'Catalog', ['view', 'add', 'edit', 'delete']],
-  ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
-  ['editor', 'Website', ['view', 'edit']],
-  ['finance', 'Money', ['view', 'add', 'edit', 'delete']],
-  ['analytics', 'Analytics', ['view']],
-  ['employees', 'Employees', ['view', 'manage']],
-  ['history', 'History', ['view']],
-];
-const ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'manage'];
+// ===== Permissions (the grid in src/lib/permissions.ts; the database checks every box) =====
 const ROLE: Row = { founder: 'Founder', cofounder: 'Co-founder', employee: 'Employee' };
 let me: Row;
 const can = (area: string, action: string) =>
@@ -300,6 +286,7 @@ async function enquiries(sub?: string) {
     h('nav', { class: 'chips', 'aria-label': 'Which leads' }, filters.map(([k, label]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(enqFilter === k), onclick: () => { enqFilter = k; enqPage = 0; enquiries(); } }, label))),
     h('p', { class: 'muted' }, intro[enqFilter]),
+    scopeNote('enquiries', 'Showing the leads assigned to you.'),
     !data.length && h('p', { class: 'empty' }, enqFilter === 'open'
       ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import.'
       : enqFilter === 'closed' ? 'No closed leads.' : 'Nothing was deleted in the last 30 days.'),
@@ -334,6 +321,13 @@ async function enquiryPage(id: string) {
   const converted = e.status === 'converted' || !!project.data;
   const edit = can('enquiries', 'edit') && !e.deleted_at;
   const again = () => enquiryPage(id);
+  const assignable = edit && me.scopes?.enquiries !== 'mine';
+  const pick = assignable ? ((await sb.from('staff').select('user_id, name').eq('active', true).is('deleted_at', null).order('name')).data ?? []) : [];
+  const assignField = h('label', { class: 'check' }, 'Assigned to', assignable
+    ? opts([['', 'Nobody'], ...pick.map((x: Row) => [x.user_id, x.name] as [string, string]),
+      ...(e.assigned_to && !pick.some((x: Row) => x.user_id === e.assigned_to) ? [[e.assigned_to, people[e.assigned_to] ?? 'Someone else'] as [string, string]] : [])],
+    e.assigned_to ?? '', { class: 'inline', onchange: async (ev: Event) => { if (await save(upd('enquiries', id, { assigned_to: (ev.target as HTMLSelectElement).value || null }))) again(); } })
+    : h('strong', null, e.assigned_to ? (e.assigned_to === me.user_id ? 'You' : people[e.assigned_to] ?? 'Someone else') : 'Nobody'));
 
   const statusField = h('label', { class: 'check' }, 'Status', converted ? h('strong', null, enqStatus('converted'))
     : opts(ENQ_STATUSES, e.status, { class: 'inline', disabled: !edit,
@@ -343,7 +337,7 @@ async function enquiryPage(id: string) {
     e.phone && h('a', { class: 'btn btn--quiet', href: `https://wa.me/${waNumber(e.phone)}`, target: '_blank', rel: 'noopener' },
       'WhatsApp', h('span', { class: 'sr-only' }, ' (opens in a new tab)')),
     e.email && h('a', { class: 'btn btn--quiet', href: `mailto:${e.email}` }, 'Email'),
-    statusField);
+    statusField, assignField);
 
   // Notes canvas: free writing that saves itself (a second after you stop typing, and when you leave the field or page).
   const saved = h('span', { class: 'muted', role: 'status' }, canvas.data ? `Saved ${when(canvas.data.updated_at)}` : '');
@@ -1606,7 +1600,7 @@ function alertList(m: Money) {
       h('div', { class: 'row' }, h('strong', null, t.kind === 'suspend' ? 'Stop the service' : 'Restart the service'),
         h('span', null, subTitle(m, t.subscription_id)), h('span', { class: 'muted' }, customerName(m, m.subs.find((s) => s.id === t.subscription_id)?.customer_id))),
       h('p', { class: 'muted' }, `${t.note ?? ''} Created ${when(t.created_at)}.`),
-      can('finance', 'edit') && h('div', { class: 'row' },
+      can('finance', 'approve') && h('div', { class: 'row' },
         btn(t.kind === 'suspend' ? 'Done: service stopped' : 'Done: service restarted', close(t, 'done'), false),
         btn('Cancel task', close(t, 'cancelled'))))),
     done.length > 0 && [h('h4', null, 'Recently closed'),
@@ -1739,17 +1733,27 @@ async function privacyPanel() {
 }
 
 // ===== Employees =====
-const SCOPED = ['projects', 'clients'];
 function grid(perms: string[], scopes: Row = {}) {
-  return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
+  const off = (area: string, label: string, what: string) =>
+    h('span', { class: 'perm-off', title: unavailable(area, what) }, h('input', { type: 'checkbox', disabled: true, 'aria-label': `${label}: ${what}. ${unavailable(area, what)}` }));
+  // Ticking any box in a row also ticks View (nothing else works without seeing it); unticking View clears the row.
+  const tidy = (e: Event) => {
+    const box = e.target as HTMLInputElement;
+    const row = [...box.closest('tr')!.querySelectorAll<HTMLInputElement>('input[name="perm"]')];
+    if (box.value.endsWith(':view')) { if (!box.checked) row.forEach((x) => (x.checked = false)); }
+    else if (box.checked) row.forEach((x) => { if (x.value.endsWith(':view')) x.checked = true; });
+  };
+  return h('div', { class: 'field field--full' }, h('div', { class: 'scroll' }, h('table', { class: 'perm', onchange: tidy },
     h('caption', { class: 'sr-only' }, 'Access permissions'),
     h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))), h('th', { scope: 'col' }, 'Whose'))),
     h('tbody', null, AREAS.map(([area, label, acts]) => h('tr', null, h('th', { scope: 'row' }, label),
-      ACTIONS.map((a) => h('td', null, acts.includes(a) && h('input', {
+      ACTIONS.map((a) => h('td', null, acts.includes(a) ? h('input', {
         type: 'checkbox', name: 'perm', value: `${area}:${a}`, checked: perms.includes(`${area}:${a}`), 'aria-label': `${label}: ${a}`,
-      }))),
-      h('td', null, SCOPED.includes(area) && opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all',
-        { name: `scope_${area}`, 'aria-label': `${label}: whose records` })))))));
+      }) : off(area, label, a))),
+      h('td', null, SCOPED.includes(area)
+        ? opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all', { name: `scope_${area}`, class: 'inline', 'aria-label': `${label}: whose records` })
+        : h('span', { class: 'perm-off', title: unavailable(area, 'whose') }, opts([['all', 'All']], 'all', { class: 'inline', disabled: true, 'aria-label': `${label}: whose records. ${unavailable(area, 'whose')}` })))))))),
+    h('p', { class: 'help' }, 'Greyed boxes: not available for this area. Approve on Catalog, Our Work and Website would mean publishing, which only the founders do. Approve on Money confirms billing tasks (stop or restart a service). Whose: “Only assigned to them” limits Leads to the leads assigned to them, and Projects and Clients to the projects they’re on.'));
 }
 
 // The list: current people first, then former employees (deleted logins whose past work stays).
@@ -1763,7 +1767,7 @@ async function employees(sub?: string) {
     h('span', { class: 'enq-tags' }, h('span', { class: 'tag' }, ROLE[p.role]),
       p.deleted_at ? h('span', { class: 'tag' }, 'Former employee') : !p.active && h('span', { class: 'tag' }, 'Deactivated'))));
   const current = data.filter((p: Row) => !p.deleted_at), former = data.filter((p: Row) => p.deleted_at);
-  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), can('employees', 'manage') && h('a', { class: 'btn', href: '#employees/new' }, 'Add an employee')),
+  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), can('employees', 'add') && h('a', { class: 'btn', href: '#employees/new' }, 'Add an employee')),
     h('p', { class: 'muted' }, 'Open someone to see their projects, on-time record, contributions and History.'),
     h('ul', { class: 'list' }, current.map(row)),
     former.length > 0 && h('details', { class: 'earlier' }, h('summary', null, `Former employees (${former.length})`), h('ul', { class: 'list' }, former.map(row))));
@@ -1783,7 +1787,8 @@ async function profile(id: string) {
   const { data: p, error } = await sb.rpc('employee_profile', { p_user: id });
   if (error) return error.message.includes('not_found') ? show(back, h('p', { class: 'empty' }, 'This person isn’t there.')) : msg(why(error.message));
   const former = !!p.deleted_at;
-  const editable = can('employees', 'manage') && p.role === 'employee' && p.user_id !== me.user_id && !former;
+  const changeable = p.role === 'employee' && p.user_id !== me.user_id && !former;
+  const editable = changeable && can('employees', 'edit');
   const ot = p.on_time ?? { delivered: 0, on_time: 0 };
   const contrib = Object.entries(p.contributions ?? {}) as [string, number][];
   const contribLabel = (k: string) => {
@@ -1831,13 +1836,13 @@ async function profile(id: string) {
         h('strong', null, `${VERB[a.action] ?? cap(a.action)} ${ENTITY[a.entity] ?? a.entity}`), a.title ? ` · ${a.title}` : '', h('span', { class: 'muted' }, ` · ${when(a.at)}`))))
         : h('p', { class: 'muted' }, 'Nothing recorded yet.'),
       p.history.length === 50 && h('p', { class: 'muted' }, 'The latest 50 changes. The History tab has everything.')],
-    editable && h('details', { class: 'danger-zone' }, h('summary', null, 'Delete this employee'),
+    changeable && can('employees', 'delete') && h('details', { class: 'danger-zone' }, h('summary', null, 'Delete this employee'),
       h('p', null, 'Their login is removed and can’t be restored. Their projects, pay, notes and History stay, labelled “Former employee”. To pause their access instead, use Deactivate.'),
       h('button', { class: 'btn btn--danger', type: 'button', onclick: remove }, 'Delete employee')));
 }
 
 function person(p?: Row) {
-  const ro = !can('employees', 'manage');
+  const ro = !can('employees', p ? 'edit' : 'add');
   show(onSubmit(h('form', { class: 'form', novalidate: true },
     h('h2', null, p ? p.name : 'Add an employee'),
     h('fieldset', { disabled: ro },
@@ -1849,7 +1854,7 @@ function person(p?: Row) {
           p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
         h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
-        h('span', { class: 'help' }, 'Changes apply at once. “Only assigned to them” limits Projects and Clients to the projects they’re on. Employees never publish, whatever is ticked here.'),
+        h('span', { class: 'help' }, 'Changes apply at once. Employees never publish, whatever is ticked here.'),
         grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
       h('a', { class: 'btn btn--quiet', href: p ? `#employees/${p.user_id}` : '#employees', onclick: () => p && profile(p.user_id) }, 'Back')),
