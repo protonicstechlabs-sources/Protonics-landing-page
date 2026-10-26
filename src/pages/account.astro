@@ -1,6 +1,6 @@
 ---
-// Customer account: who is signed in, their waitlists, log out, and withdraw consent and delete (DECISIONS D71).
-// No project portal (REQUIREMENTS §9).
+// Customer account: who is signed in, their projects (Admin v2 client portal, D96, D101), their waitlists, log out,
+// and withdraw consent and delete (DECISIONS D71).
 import Site from '../layouts/Site.astro';
 ---
 <Site title="Your account" noindex>
@@ -9,6 +9,11 @@ import Site from '../layouts/Site.astro';
     <p class="muted account-email" data-email></p>
   </header>
   <div class="board">
+    <section class="tile span-12 projects" aria-labelledby="pj" data-projects hidden>
+      <h2 id="pj" class="h">Your projects</h2>
+      <p class="muted">Read-only. Questions, approvals and changes happen with us on WhatsApp.</p>
+      <div class="project-list" data-project-list></div>
+    </section>
     <section class="tile span-8" aria-labelledby="wl">
       <h2 id="wl" class="h">Your waitlists</h2>
       <ul class="list" data-list><li class="muted">Loading…</li></ul>
@@ -38,6 +43,7 @@ import Site from '../layouts/Site.astro';
 
 <script>
   import { sb, token } from '../scripts/auth';
+  import { inr, schedule, statusLabel, trialEndsOn, type Terms } from '../lib/money';
   const q = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
   const list = q<HTMLUListElement>('[data-list]');
   const { data } = (await sb?.auth.getUser()) ?? { data: { user: null } };
@@ -64,6 +70,7 @@ import Site from '../layouts/Site.astro';
       }));
     };
     load();
+    showProjects();
 
     const ask = q<HTMLButtonElement>('[data-delete]'), box = q('#confirm'), msg = q('[data-msg]');
     const open = (on: boolean) => { box.hidden = !on; ask.setAttribute('aria-expanded', String(on)); (on ? q('[data-no]') : ask).focus(); };
@@ -88,6 +95,63 @@ import Site from '../layouts/Site.astro';
       q('[data-gone]').focus();
     });
   }
+
+  // The client's own projects (FR-306): only what client_projects() returns, which never includes internal notes,
+  // team, fees or other clients. Hidden for people with no projects.
+  async function showProjects() {
+    const { data, error } = await sb!.rpc('client_projects');
+    const projects = (error ? [] : data ?? []) as any[];
+    if (!projects.length) return;
+    const el = (tag: string, text?: string | null, cls?: string) => {
+      const n = document.createElement(tag);
+      if (text != null) n.textContent = text;
+      if (cls) n.className = cls;
+      return n;
+    };
+    const day = (d?: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', dateStyle: 'medium' }) : null);
+    const rows = (pairs: [string, string | Node | null | undefined][]) => {
+      const dl = el('dl');
+      for (const [k, v] of pairs) if (v) { const dd = el('dd'); dd.append(v); dl.append(el('dt', k), dd); }
+      return dl;
+    };
+    const table = (heads: string[], body: string[][]) => {
+      const t = el('table', null, 'data');
+      const tr = el('tr'); heads.forEach((x) => { const th = el('th', x); th.setAttribute('scope', 'col'); tr.append(th); });
+      t.append(el('thead'), el('tbody'));
+      t.tHead!.append(tr);
+      body.forEach((r) => { const row = el('tr'); r.forEach((c) => row.append(el('td', c))); t.tBodies[0].append(row); });
+      const wrap = el('div', null, 'scroll'); wrap.append(t); return wrap;
+    };
+    q('[data-project-list]').replaceChildren(...projects.map((p) => {
+      const art = el('article', null, 'project');
+      const head = el('div', null, 'row');
+      head.append(el('h3', p.title), el('span', statusLabel(p.status), 'tag'));
+      const terms: Terms = p.terms ?? { trial: true };
+      const deliverables = p.deliverables?.length ? (() => { const ul = el('ul', null, 'bullets'); p.deliverables.forEach((d: string) => ul.append(el('li', d))); return ul; })() : null;
+      const paid = (p.payments ?? []).reduce((a: number, x: any) => a + (x.kind === 'refund' ? -x.amount : x.amount), 0);
+      art.append(head, rows([
+        ['Description', p.description], ['Requirements', p.requirements], ['Deliverables', deliverables],
+        ['Started', day(p.started_on)], ['Target delivery', day(p.target_on)], ['Design approved', day(p.design_approved_on)],
+        ['Delivered', day(p.delivered_on)], ['Trial ends', terms.trial && p.delivered_on ? day(trialEndsOn(p.delivered_on, terms)) : null],
+        ['Completed', day(p.completed_on)],
+        ['Quoted', p.quoted_price != null ? inr(p.quoted_price) : null],
+        ['Discount', Number(p.discount_pct) ? `${Number(p.discount_pct)}%` : null],
+        ['Final amount', p.agreed_price != null ? inr(p.agreed_price) : 'Not agreed yet'],
+        ['Paid so far', inr(paid)],
+      ]));
+      if (p.agreed_price != null) {
+        art.append(el('h4', 'Payment stages'), table(['Stage', 'Share', 'Amount', 'Due by'],
+          schedule(p.agreed_price, terms, p).map((x) => [x.label, `${x.pct}%`, inr(x.amount), day(x.due_on) ?? 'When the stage is reached'])));
+      }
+      if (p.payments?.length) {
+        const how: Record<string, string> = { upi: 'UPI', bank_transfer: 'Bank transfer', payment_link: 'Payment link', gateway: 'Payment gateway' };
+        art.append(el('h4', 'Payments'), table(['Date', 'Payment or refund', 'Method', 'Amount'],
+          p.payments.map((x: any) => [day(x.paid_on) ?? '', x.kind === 'refund' ? 'Refund to you' : 'Payment received', how[x.method] ?? x.method, inr(x.amount)])));
+      }
+      return art;
+    }));
+    q('[data-projects]').hidden = false;
+  }
 </script>
 
 <style>
@@ -100,5 +164,19 @@ import Site from '../layouts/Site.astro';
   .privacy [hidden] { display: none; }
   .confirm { display: grid; gap: 12px; padding: 16px; border-left: 4px solid var(--danger); background: var(--surface); }
   .row { display: flex; flex-wrap: wrap; gap: 10px; }
-  .btn--danger { background: var(--danger); color: var(--bg); }
+  .projects[hidden] { display: none; }
+  .project-list { display: grid; gap: 24px; margin-top: 16px; }
+  .project { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line, var(--surface-2)); }
+  .project .row { align-items: center; justify-content: space-between; }
+  .project h3 { font-size: var(--step-lead); margin: 0; overflow-wrap: anywhere; }
+  .project h4 { margin: 8px 0 0; }
+  .project dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+  .project dt { color: var(--muted); }
+  .project dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .project .bullets { margin: 0; padding-left: 1.2em; }
+  .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--bg); font-size: var(--step-small); font-weight: 500; }
+  .scroll { overflow-x: auto; }
+  .data { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  .data th, .data td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--surface-2); }
+  @media (max-width: 640px) { .project dl { grid-template-columns: 1fr; gap: 0; } .project dd { margin-bottom: 8px; } }
 </style>

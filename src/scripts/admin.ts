@@ -4,7 +4,9 @@ import { arrived, sb as client, token } from './auth';
 import { captchaFailed, captchaToken } from './captcha';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 import { fullReport } from '../lib/report';
-import { TRIAL_TERMS, addMonths, inr, parsePaymentsCsv, progress, refundPlan, schedule, toPaise, trialEndsOn, type Terms } from '../lib/money';
+import { STATUS_CHOICES, TRIAL_TERMS, addMonths, finalAmount, inr, isClosed, isDone, parsePaymentsCsv, progress, refundPlan, schedule, statusLabel, toPaise, trialEndsOn, type Terms } from '../lib/money';
+import { PAGE_SIZE, orderEnquiries, pageOf } from '../lib/enquiry-list';
+import { autoMap, checkRows, FIELDS, MAX_BYTES, MAX_ROWS, readLeadFile, toLeads } from '../lib/lead-file';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -44,7 +46,7 @@ const state = (r: Row) => (!r.publish_at ? 'Draft' : isLive(r) ? 'Live' : `Sched
 
 // ===== Permissions (mirror of has_perm in the migration) =====
 const AREAS: [string, string, string[]][] = [
-  ['enquiries', 'Enquiries', ['view', 'edit']],
+  ['enquiries', 'Leads', ['view', 'add', 'edit', 'delete']],
   ['reviews', 'Reviews', ['view', 'approve', 'delete']],
   ['catalog', 'Catalog', ['view', 'add', 'edit', 'delete']],
   ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
@@ -79,6 +81,12 @@ const why = (m = '') =>
   : m.includes('bad_dates') ? 'Pick a date range of up to one year.'
   : m.includes('app_settings_site_url') ? 'Enter the site address starting with https://, with nothing after the domain.'
   : m.includes('app_settings_policy_version') ? 'Use up to 60 letters, numbers, dots, dashes or underscores, with no spaces.'
+  : m.includes('customer_exists') ? 'This email already belongs to a client. Choose “Same client” or “A different person”.'
+  : m.includes('reason_required') ? 'Please give a reason.'
+  : m.includes('converted') ? 'A project was started from this enquiry, so it can’t be deleted.'
+  : m.includes('bad_meeting') ? 'Choose a meeting type, a date and a time.'
+  : m.includes('projects_final_price') ? 'The final amount must be the quoted amount less the discount.'
+  : m.includes('not_found') ? 'This was changed or removed in the meantime. Please reload.'
   : m.includes('not_allowed') ? 'You don’t have permission to do that.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
   : m.includes('foreign key') ? 'This is still linked to other records (payments, team or projects), so it can’t be deleted.'
@@ -198,20 +206,22 @@ async function start() {
 
 // ===== Areas =====
 const panel = () => q('[data-panel]');
-const show = (...kids: Kid[]) => panel().replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
-const PANELS: Record<string, () => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, privacy: privacyPanel, employees, history, account };
+const fill = (el: Element, ...kids: Kid[]) => el.replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
+const show = (...kids: Kid[]) => fill(panel(), ...kids);
+const PANELS: Record<string, (sub?: string) => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, privacy: privacyPanel, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
   ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails'], ['privacy', 'Privacy requests']] : []),
   ['account', 'Your password']];
 
 async function route() {
   const ids = tabs().map(([id]) => id);
-  const id = ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : ids[0];
+  const [hashId, sub] = location.hash.slice(1).split('/');   // #enquiries/<id> opens one enquiry
+  const id = ids.includes(hashId) ? hashId : ids[0];
   document.querySelectorAll('[data-tabs] a').forEach((a) =>
     a.getAttribute('href') === `#${id}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   msg();
   show(h('p', { class: 'muted' }, 'Loading…'));
-  await PANELS[id]();
+  await PANELS[id](id === hashId ? sub : undefined);
 }
 addEventListener('hashchange', () => me && route());
 
@@ -219,28 +229,482 @@ const names = async (table: string, col = 'name', key = 'id') =>
   Object.fromEntries(((await sb.from(table).select(`${key}, ${col}`)).data ?? []).map((r: Row) => [r[key], r[col]]));
 const empty = (rows: Row[] | null, text: string) => (rows?.length ? null : h('p', { class: 'muted' }, text));
 
-async function enquiries() {
-  const [{ data, error }, offs] = await Promise.all([
-    sb.from('enquiries').select('*').order('created_at', { ascending: false }).limit(200),
-    names('offerings'),
-  ]);
-  if (error) return msg(why(error.message));
-  show(h('h2', null, 'Enquiries'), empty(data, 'No enquiries yet.'), data.map((e: Row) => h('article', { class: 'item' },
-    h('div', { class: 'row' }, e.urgent && h('span', { class: 'urgent' }, 'Urgent'), h('strong', null, e.name), e.business && h('span', null, e.business), h('span', { class: 'muted' }, when(e.created_at))),
-    dl([
-      ['Email', e.email], ['Phone', e.phone], ['Services', e.offering_ids.map((id: string) => offs[id] ?? 'Removed item').join(', ')],
-      ['Meeting', { call: 'Call', online: 'Online meeting', in_person: 'In person' }[e.meeting_type as string]], ['Preferred time', when(e.preferred_at)],
-      ['Short call first', e.call_slot_at && when(e.call_slot_at)],
-      ['Generally free', e.flexible_window], ['The problem', e.description], ['Requirements', e.requirements], ['Heard about us', e.referral],
-    ]),
-    h('div', { class: 'row' },
-      h('label', { class: 'check' }, 'Status', opts(['new', 'reviewing', 'contacted', 'closed'], e.status, {
-        class: 'inline', disabled: !can('enquiries', 'edit'),
-        onchange: (ev: Event) => save(upd('enquiries', e.id, { status: (ev.target as HTMLSelectElement).value })),
-      })),
-      can('finance', 'add') && btn('Start project', () => startProject(e))),
-  )));
+// ===== Enquiries (Admin v2 Slice 3, FR-301–304): list, enquiry page, Start project =====
+const MEETING: Row = { call: 'Call', online: 'Online meeting', in_person: 'In person' };
+const ENQ_STATUSES: [string, string][] = [['new', 'New'], ['reviewing', 'Reviewing'], ['contacted', 'Contacted (waiting for reply)'],
+  ['rescheduled', 'Re-scheduled'], ['another_meeting', 'One more meet'], ['closed', 'Closed (not made a customer)']];
+const enqStatus = (s: string) => (s === 'converted' ? 'Became a customer' : ENQ_STATUSES.find(([v]) => v === s)?.[1] ?? s);
+let enqPage = 0, enqEarlier = PAGE_SIZE;
+
+// Database functions that return nothing: true when done, otherwise the message is shown (and an ended sign-in named).
+async function rpcDone(fn: string, args: Row) {
+  const { error } = await sb.rpc(fn, args);
+  if (!error) return msg(), true;
+  const live = (await sb.rpc('is_staff')).data;
+  return msg(!live ? EXPIRED : why(error.message)), false;
 }
+
+// One meeting's fields: type, date and time (IST). Used by Reschedule and One more meet.
+const meetingFields = (prefix: string, type = 'call') => [
+  h('div', { class: 'field' }, h('label', { for: `${prefix}-type` }, 'Meeting type'),
+    opts(Object.entries(MEETING) as [string, string][], type, { id: `${prefix}-type`, name: 'type' })),
+  input({ name: 'date', label: 'Date', type: 'date', required: true }, '', {}),
+  input({ name: 'time', label: 'Time (IST)', type: 'time', required: true }, '', {}),
+].map((el, i) => (i ? retarget(el, prefix) : el));
+// input() names its fields f-<name>; two forms on one page need their own ids.
+function retarget(el: HTMLElement, prefix: string) {
+  el.querySelectorAll('[id]').forEach((x) => { const id = `${prefix}-${x.id}`; el.querySelector(`[for="${x.id}"]`)?.setAttribute('for', id); x.id = id; });
+  return el;
+}
+
+const SOURCE: Row = { website: '', manual: 'Added by hand', import: 'Imported', sheet: 'Google Sheet' };
+type LeadFilter = 'open' | 'closed' | 'deleted';
+let enqFilter: LeadFilter = 'open';
+
+async function enquiries(sub?: string) {
+  if (sub === 'add') return addLeads();
+  if (sub === 'sheet') return sheetPanel();
+  if (sub) return enquiryPage(sub);
+  const base = sb.from('enquiries').select('id, name, urgent, status, source, preferred_at, flexible_window, created_at, deleted_at')
+    .order('created_at', { ascending: false }).limit(2000);
+  const query = enqFilter === 'deleted' ? base.not('deleted_at', 'is', null)
+    : enqFilter === 'closed' ? base.is('deleted_at', null).eq('status', 'closed')
+    : base.is('deleted_at', null).not('status', 'in', '(closed,converted)');   // converted leads live in Customers and Projects
+  const [{ data, error }, meet] = await Promise.all([query, sb.from('enquiry_meetings').select('enquiry_id, at')]);
+  if (error || meet.error) return msg(why((error ?? meet.error)!.message));
+  const { upcoming, none, earlier } = orderEnquiries(data as any[], meet.data ?? []);
+  const row = (e: Row) => h('li', null, h('a', { class: 'item enq-row', href: `#enquiries/${e.id}` },
+    h('strong', null, e.name),
+    h('span', { class: 'enq-tags' }, e.urgent ? h('span', { class: 'urgent' }, 'Urgent') : null, SOURCE[e.source] ? h('span', { class: 'tag' }, SOURCE[e.source]) : null),
+    h('span', { class: 'enq-when' }, e.next ? when(e.next) : e.last ? when(e.last) : e.flexible_window ? `Generally free: ${e.flexible_window}` : 'No meeting yet'),
+    h('span', { class: 'tag' }, enqStatus(e.status))));
+  const pages = Math.max(1, Math.ceil(upcoming.length / PAGE_SIZE));
+  enqPage = Math.min(enqPage, pages - 1);
+  const go = (n: number) => () => { enqPage = n; enquiries(); };
+  const filters: [LeadFilter, string][] = [['open', 'Open'], ['closed', 'Closed'], ...(can('enquiries', 'delete') ? [['deleted', 'Deleted (last 30 days)'] as [LeadFilter, string]] : [])];
+  const intro: Record<LeadFilter, string> = {
+    open: 'Soonest meeting first. A lead stays here until a project starts; then it moves to Money → Customers and Projects.',
+    closed: 'Leads closed without becoming a customer. Change the status on a lead to reopen it.',
+    deleted: 'Deleted as spam or scam. Open one to restore it; after 30 days it is erased.',
+  };
+  show(
+    h('div', { class: 'row' }, h('h2', null, 'Leads'),
+      can('enquiries', 'add') && h('a', { class: 'btn', href: '#enquiries/add' }, 'Add / Import'),
+      can('enquiries', 'add') && h('a', { class: 'btn btn--quiet', href: '#enquiries/sheet' }, 'Google Sheet')),
+    h('nav', { class: 'chips', 'aria-label': 'Which leads' }, filters.map(([k, label]) =>
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(enqFilter === k), onclick: () => { enqFilter = k; enqPage = 0; enquiries(); } }, label))),
+    h('p', { class: 'muted' }, intro[enqFilter]),
+    !data.length && h('p', { class: 'empty' }, enqFilter === 'open'
+      ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import or a Google Sheet.'
+      : enqFilter === 'closed' ? 'No closed leads.' : 'Nothing was deleted in the last 30 days.'),
+    upcoming.length > 0 && [h('h3', null, 'Upcoming meetings'), h('ul', { class: 'list' }, pageOf(upcoming, enqPage).map(row))],
+    pages > 1 && h('nav', { class: 'row pager', 'aria-label': 'Pages of upcoming meetings' },
+      btn('Previous', go(enqPage - 1)), h('span', { 'aria-live': 'polite' }, `Page ${enqPage + 1} of ${pages}`), btn('Next', go(enqPage + 1))),
+    none.length > 0 && [h('h3', null, `No meeting yet (${none.length})`), h('ul', { class: 'list' }, none.slice(0, enqEarlier).map(row)),
+      none.length > enqEarlier && btn('Show more', () => { enqEarlier += PAGE_SIZE; enquiries(); })],
+    earlier.length > 0 && h('details', { class: 'earlier' }, h('summary', null, `Earlier (${earlier.length})`),
+      h('ul', { class: 'list' }, earlier.slice(0, enqEarlier).map(row)),
+      earlier.length > enqEarlier && btn('Show more', () => { enqEarlier += PAGE_SIZE; enquiries(); })),
+  );
+  const pagerBtns = panel().querySelectorAll<HTMLButtonElement>('.pager button');
+  if (pagerBtns.length) { pagerBtns[0].disabled = enqPage === 0; pagerBtns[1].disabled = enqPage >= pages - 1; }
+}
+
+// wa.me needs the country code: a 10-digit Indian mobile gets 91 in front.
+const waNumber = (phone: string) => { const d = phone.replace(/\D/g, ''); return d.length === 10 ? `91${d}` : d.replace(/^0+/, ''); };
+
+async function enquiryPage(id: string) {
+  const [{ data: e, error }, notes, meets, offs, people, project, canvas] = await Promise.all([
+    sb.from('enquiries').select('*').eq('id', id).maybeSingle(),
+    sb.from('enquiry_notes').select('*').eq('enquiry_id', id).order('created_at', { ascending: false }),
+    sb.from('enquiry_meetings').select('*').eq('enquiry_id', id).order('at'),
+    names('offerings'), names('staff', 'name', 'user_id'),
+    can('finance', 'view') ? sb.from('projects').select('id').eq('enquiry_id', id).maybeSingle() : Promise.resolve({ data: null }),
+    sb.from('lead_canvas').select('*').eq('enquiry_id', id).maybeSingle(),
+  ]);
+  const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
+  if (error) return msg(why(error.message));
+  if (!e) return show(back, h('p', { class: 'empty' }, 'This lead no longer exists. It may have been erased after a privacy request or 30 days after deletion.'));
+  const converted = e.status === 'converted' || !!project.data;
+  const edit = can('enquiries', 'edit') && !e.deleted_at;
+  const again = () => enquiryPage(id);
+
+  const statusField = h('label', { class: 'check' }, 'Status', converted ? h('strong', null, enqStatus('converted'))
+    : opts(ENQ_STATUSES, e.status, { class: 'inline', disabled: !edit,
+      onchange: async (ev: Event) => { if (await save(upd('enquiries', id, { status: (ev.target as HTMLSelectElement).value }))) again(); } }));
+  const reach = h('div', { class: 'row' },
+    e.phone && h('a', { class: 'btn', href: `tel:${e.phone.replace(/[^\d+]/g, '')}` }, `Call ${e.phone}`),
+    e.phone && h('a', { class: 'btn btn--quiet', href: `https://wa.me/${waNumber(e.phone)}`, target: '_blank', rel: 'noopener' },
+      'WhatsApp', h('span', { class: 'sr-only' }, ' (opens in a new tab)')),
+    e.email && h('a', { class: 'btn btn--quiet', href: `mailto:${e.email}` }, 'Email'),
+    statusField);
+
+  // Notes canvas: free writing that saves itself (a second after you stop typing, and when you leave the field or page).
+  const saved = h('span', { class: 'muted', role: 'status' }, canvas.data ? `Saved ${when(canvas.data.updated_at)}` : '');
+  const area = h('textarea', { class: 'canvas', id: 'f-canvas', maxlength: 20000, disabled: !edit, value: canvas.data?.body ?? '',
+    'aria-describedby': 'canvas-help' }) as HTMLTextAreaElement;
+  let timer = 0, last = area.value, exists = !!canvas.data;
+  const store = async () => {
+    clearTimeout(timer);
+    if (area.value === last || !edit) return;
+    const body = area.value;
+    saved.textContent = 'Saving…';
+    const { error: err } = exists
+      ? await sb.from('lead_canvas').update({ body, updated_at: new Date().toISOString(), updated_by: me.user_id }).eq('enquiry_id', id)
+      : await sb.from('lead_canvas').insert({ enquiry_id: id, body, updated_by: me.user_id });
+    if (err) { saved.textContent = 'Not saved. Check your connection; your text is still here.'; return; }
+    exists = true; last = body;
+    saved.textContent = `Saved ${when(new Date().toISOString())}`;
+  };
+  area.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(store, 1000); saved.textContent = 'Unsaved changes'; });
+  area.addEventListener('blur', store);
+  addEventListener('pagehide', store, { once: true });
+
+  const callForm = edit && onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, 'Log a call'),
+    h('fieldset', null,
+      input({ name: 'date', label: 'Date', type: 'date', required: true }, today(), {}),
+      input({ name: 'time', label: 'Time (IST)', type: 'time', required: true }, new Date(Date.now() + 19800e3).toISOString().slice(11, 16), {}),
+      input({ name: 'they_said', label: 'What they said', type: 'textarea', max: 2000 }, '', {}),
+      input({ name: 'i_said', label: 'What I said', type: 'textarea', max: 2000 }, '', {})),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Add to call log')), async (f) => {
+    if (!f.they_said.trim() && !f.i_said.trim()) return msg('Write what they said, what you said, or both.');
+    const row = { enquiry_id: id, kind: 'call', call_at: fromLocal(`${f.date}T${f.time}`), they_said: f.they_said.trim() || null, i_said: f.i_said.trim() || null, author: me.user_id };
+    if (await save(sb.from('enquiry_notes').insert(row).select())) { await store(); again(); }
+  });
+  const log = (notes.data ?? []).map((n: Row) => h('li', null,
+    h('span', { class: 'muted' }, `${when(n.kind === 'call' ? n.call_at : n.created_at)} · ${n.kind === 'call' ? 'Call' : n.kind === 'system' ? 'Change' : 'Note'} · ${people[n.author] ?? 'Former staff'}`),
+    n.kind === 'call' ? [n.they_said && h('p', null, h('strong', null, 'They said: '), n.they_said), n.i_said && h('p', null, h('strong', null, 'I said: '), n.i_said)]
+      : h('p', null, n.body)));
+
+  const allMeetings = [
+    ...(e.preferred_at ? [[when(e.preferred_at), MEETING[e.meeting_type], e.source === 'website' ? 'Requested on the form' : 'Set here']] : []),
+    ...(e.call_slot_at ? [[when(e.call_slot_at), 'Call', 'Short call before the in-person meeting']] : []),
+    ...(meets.data ?? []).map((x: Row) => [when(x.at), MEETING[x.type], `Added by ${people[x.created_by] ?? 'staff'}`]),
+  ];
+  const reschedule = edit && !converted && onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, e.preferred_at ? 'Reschedule' : 'Set a meeting'), h('fieldset', null, ...meetingFields('re', e.meeting_type ?? 'call')),
+    h('p', { class: 'help' }, 'Sets the status to Re-scheduled and keeps the old time in the log.'),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, e.preferred_at ? 'Reschedule' : 'Set meeting')), async (f) => {
+    if (await rpcDone('reschedule_enquiry', { p_id: id, p_type: f.type, p_at: fromLocal(`${f.date}T${f.time}`) })) again();
+  });
+  const another = edit && !converted && e.preferred_at && onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, 'One more meet'), h('fieldset', null, ...meetingFields('more')),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Add meeting')), async (f) => {
+    const ok = await save(sb.from('enquiry_meetings').insert({ enquiry_id: id, type: f.type, at: fromLocal(`${f.date}T${f.time}`), created_by: me.user_id }).select());
+    if (ok && (await save(upd('enquiries', id, { status: 'another_meeting' })))) again();
+  });
+  const del = can('enquiries', 'delete') && !e.deleted_at && !converted && h('details', { class: 'danger-zone' },
+    h('summary', null, 'Delete as spam or scam'),
+    onSubmit(h('form', { class: 'form', novalidate: true },
+      input({ name: 'reason', label: 'Reason', required: true, max: 500, help: 'Hidden from Leads and kept in History. You can restore it for 30 days; then it is erased.' }, '', {}),
+      h('button', { class: 'btn btn--danger', type: 'submit' }, 'Delete lead')), async (f) => {
+      if (await rpcDone('delete_enquiry', { p_id: id, p_reason: f.reason })) location.hash = '#enquiries';
+    }));
+  const restorable = e.deleted_at && Date.parse(e.deleted_at) > Date.now() - 30 * 86400e3;
+  const startable = !converted && !e.deleted_at && can('finance', 'add') && can('enquiries', 'edit');
+
+  show(back,
+    h('div', { class: 'row' }, h('h2', null, e.name), e.urgent && h('span', { class: 'urgent' }, 'Urgent'),
+      SOURCE[e.source] && h('span', { class: 'tag' }, `${SOURCE[e.source]}${e.source_detail ? `: ${e.source_detail}` : ''}`), h('span', { class: 'tag' }, enqStatus(e.status))),
+    e.deleted_at && h('div', { class: 'item' },
+      h('p', null, h('strong', null, 'Deleted as spam or scam '), `on ${when(e.deleted_at)}: ${e.deleted_reason ?? ''}`),
+      restorable && can('enquiries', 'delete') && btn('Restore lead', async () => { if (await rpcDone('restore_enquiry', { p_id: id })) again(); }, false)),
+    reach,
+    h('section', { class: 'item' }, h('h3', null, 'Details'), dl([
+      ['Business', e.business], ['Email', e.email], ['Phone', e.phone],
+      ['Services', (e.offering_ids ?? []).map((x: string) => offs[x] ?? 'Removed item').join(', ')],
+      ['The problem', e.description], ['Requirements', e.requirements], ['Urgent', e.urgent ? 'Yes' : ''],
+      ['Generally free', e.flexible_window], ['Heard about us', e.referral],
+      [e.source === 'website' ? 'Sent' : 'Added', when(e.created_at)],
+    ])),
+    h('section', { class: 'item' }, h('div', { class: 'row' }, h('h3', null, h('label', { for: 'f-canvas' }, 'Notes')), saved),
+      area, h('p', { class: 'help', id: 'canvas-help' }, 'Free writing for this lead. It saves itself as you type. Only staff see it.')),
+    h('section', { class: 'item' }, h('h3', null, 'Call log'), callForm,
+      log.length ? h('ol', { class: 'notes' }, log) : h('p', { class: 'muted' }, 'No calls logged yet.')),
+    h('section', { class: 'item' }, h('h3', null, 'Meetings'),
+      allMeetings.length ? table(['When', 'Type', ''], allMeetings) : h('p', { class: 'muted' }, 'No meeting yet.'), reschedule, another),
+    del,
+    h('div', { class: 'start-row' },
+      converted ? (project.data ? btn('Open project', () => openProject(project.data!.id), false) : h('p', { class: 'muted' }, 'A project was started from this lead.'))
+        : startable && h('button', { class: 'btn btn--big', type: 'button', onclick: async () => { await store(); setupProject(e); } }, 'Start project')));
+}
+
+// ----- Add / Import (D103) -----
+function addLeads() {
+  const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
+  if (!can('enquiries', 'add')) return show(back, h('p', { class: 'empty' }, 'You don’t have permission to add leads.'));
+  const one = onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h3', null, 'Add one lead'),
+    h('fieldset', null,
+      input({ name: 'name', label: 'Name', required: true, max: 120 }, '', {}),
+      input({ name: 'phone', label: 'Phone', type: 'tel', max: 20 }, '', {}),
+      input({ name: 'email', label: 'Email', type: 'email', max: 254 }, '', {}),
+      input({ name: 'business', label: 'Business', max: 160 }, '', {}),
+      input({ name: 'referral', label: 'Source (how they found us)', max: 200 }, '', {}),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 20000 }, '', {})),
+    h('button', { class: 'btn', type: 'submit' }, 'Add lead')), async (f) => {
+    if (!f.phone.trim() && !f.email.trim()) return msg('Enter a phone number or an email.');
+    const r = await sendLeads([{ row: 1, ...pick(f) }], 'manual', '', false);
+    if (r && r.rows[0].status === 'ok') { location.hash = '#enquiries'; return; }
+    if (r) msg(`Not added: ${PROBLEM_TEXT[r.rows[0].status] ?? r.rows[0].status}.`);
+  });
+
+  const file = h('input', { type: 'file', id: 'f-file', accept: '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) as HTMLInputElement;
+  const work = h('div', { class: 'stack' });
+  file.addEventListener('change', async () => {
+    fill(work);
+    const f = file.files?.[0];
+    if (!f) return;
+    if (f.size > MAX_BYTES) return msg('The file is larger than 5 MB. Split it into smaller files.');
+    let grid: string[][];
+    try { grid = await readLeadFile(f.name, new Uint8Array(await f.arrayBuffer())); } catch (err) { return msg((err as Error).message); }
+    if (grid.length < 2) return msg('The file has no rows under the heading row.');
+    if (grid.length - 1 > MAX_ROWS) return msg(`The file has ${grid.length - 1} rows; import at most 2,000 at a time.`);
+    msg();
+    importPreview(work, f.name, grid);
+  });
+  show(back, h('h2', null, 'Add or import leads'), one,
+    h('section', { class: 'form' }, h('h3', null, 'Import a file'),
+      h('div', { class: 'field field--full' }, h('label', { for: 'f-file' }, 'CSV or Excel (.xlsx) file, up to 5 MB and 2,000 rows'), file,
+        h('span', { class: 'help' }, 'The first row must be the column headings. The file is read in your browser; only checked rows are sent.')),
+      work));
+}
+
+const PROBLEM_TEXT: Row = { ok: 'Ready', duplicate: 'Already a lead or a client', already_imported: 'Already imported', name_missing: 'No name',
+  contact_missing: 'No phone or email', bad_email: 'Email can’t receive mail', bad_phone: 'Phone isn’t valid', too_long: 'Too long' };
+const pick = (f: Record<string, string>) => ({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim().toLowerCase(),
+  business: f.business.trim(), notes: f.notes.trim(), referral: f.referral.trim() });
+
+async function sendLeads(rows: Row[], source: 'manual' | 'import', detail: string, dry: boolean) {
+  const res = await fetch('/api/admin/leads', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
+    body: JSON.stringify({ rows, source, detail, dry_run: dry }) }).catch(() => null);
+  const out = await res?.json().catch(() => null);
+  if (!res?.ok) { msg(out?.error ?? 'Could not reach the server. Check your connection and try again.'); return null; }
+  return out as { added: number; rows: { row: number; status: string }[] };
+}
+
+function importPreview(work: HTMLElement, fileName: string, grid: string[][]) {
+  const headers = grid[0];
+  let mapping = autoMap(headers);
+  const result = h('div', { class: 'stack', 'aria-live': 'polite' });
+  const selects = FIELDS.map(([field, label]) => h('div', { class: 'field' }, h('label', { for: `map-${field}` }, field === 'name' ? 'Name (required)' : label),
+    opts([['', 'Not in this file'], ...headers.filter(Boolean).map((x) => [x, x] as [string, string])], mapping[field] ?? '', {
+      id: `map-${field}`, onchange: (ev: Event) => { mapping = { ...mapping, [field]: (ev.target as HTMLSelectElement).value || undefined }; check(); } })));
+  const check = async () => {
+    if (!mapping.name) return fill(result, h('p', { class: 'form-error' }, 'Choose which column holds the name.'));
+    const rows = checkRows(toLeads(grid, mapping));
+    const ready = rows.filter((r) => !r.problem);
+    fill(result, h('p', { class: 'muted' }, 'Checking against your leads and customers…'));
+    const server = ready.length ? await sendLeads(ready.map(({ problem: _p, ...r }) => r), 'import', fileName, true) : { added: 0, rows: [] };
+    if (!server) return fill(result);
+    const status = new Map(server.rows.map((r) => [r.row, r.status]));
+    const verdict = (r: (typeof rows)[number]) => r.problem ?? PROBLEM_TEXT[status.get(r.row) ?? 'ok'];
+    const good = rows.filter((r) => !r.problem && status.get(r.row) === 'ok');
+    const skipped = rows.filter((r) => !good.includes(r));
+    const go = h('button', { class: 'btn', type: 'button', disabled: !good.length }, `Import ${good.length} lead${good.length === 1 ? '' : 's'}`);
+    go.addEventListener('click', async () => {
+      (go as HTMLButtonElement).disabled = true;
+      const done = await sendLeads(good.map(({ problem: _p, ...r }) => r), 'import', fileName, false);
+      (go as HTMLButtonElement).disabled = false;
+      if (!done) return;
+      fill(result, h('p', { class: 'item' }, h('strong', null, `${done.added} lead${done.added === 1 ? '' : 's'} imported`),
+        ` from ${fileName}, tagged “Imported”.`, done.added < good.length ? ` ${good.length - done.added} changed in the meantime and were skipped.` : ''),
+        h('a', { class: 'btn btn--quiet', href: '#enquiries' }, 'See the leads'));
+    });
+    fill(result, 
+      h('p', null, h('strong', null, `${good.length} ready`), ` · ${skipped.length} will be skipped · ${rows.length} rows in the file`),
+      table(['Row', 'Name', 'Phone', 'Email', 'Business', 'Check'], rows.slice(0, 10).map((r) => [String(r.row), r.name, r.phone, r.email, r.business, verdict(r)])),
+      rows.length > 10 && h('p', { class: 'muted' }, `Showing the first 10 of ${rows.length} rows.`),
+      skipped.length > 0 && h('details', { open: true }, h('summary', null, `Skipped rows (${skipped.length})`),
+        h('ul', null, skipped.slice(0, 200).map((r) => h('li', null, `Row ${r.row}${r.name ? ` (${r.name})` : ''}: ${verdict(r)}`)))),
+      h('div', { class: 'row' }, go, btn('Choose another file', () => { fill(work); (q('#f-file') as HTMLInputElement).value = ''; })));
+  };
+  fill(work, h('h4', null, `Match the columns of ${fileName}`), h('div', { class: 'map-grid' }, selects), result);
+  check();
+}
+
+// ----- Google Sheet (D104) -----
+async function sheetCall(body: Row) {
+  const res = await fetch('/api/admin/lead-sheet', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
+    body: JSON.stringify(body) }).catch(() => null);
+  const out = await res?.json().catch(() => null);
+  if (!res?.ok) { msg(out?.error ?? 'Could not reach the server. Check your connection and try again.'); return null; }
+  msg();
+  return out;
+}
+
+async function sheetPanel() {
+  const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
+  const s = await sheetCall({ action: 'status' });
+  if (!s) return show(back);
+  const st = s.status;
+  const summary = st && h('section', { class: 'item' }, h('h3', null, 'Last sync'),
+    h('p', null, `${when(st.last_sync_at)}: `, st.ok ? `${st.added} new lead${st.added === 1 ? '' : 's'} added, ${st.already} already in Leads, ${st.skipped} row${st.skipped === 1 ? '' : 's'} skipped.`
+      : h('strong', null, `Failed: ${st.error}`)),
+    st.problems?.length > 0 && h('ul', null, st.problems.map((p: Row) => h('li', null, `Row ${p.row}: ${p.problem}`))));
+  const syncNow = s.settings && btn('Sync now', async (ev?: Event) => {
+    const b = (ev?.currentTarget ?? null) as HTMLButtonElement | null;
+    if (b) b.disabled = true;
+    if (await sheetCall({ action: 'sync' })) sheetPanel(); else if (b) b.disabled = false;
+  }, false);
+  const founder = me.role === 'founder';
+  const setup = !s.service_email
+    ? h('p', { class: 'item' }, 'The Google service account isn’t set up yet. Follow the steps in docs/GOOGLE-SHEET-SYNC.md (Google Cloud, then the GOOGLE_SERVICE_ACCOUNT secret in Cloudflare).')
+    : founder && sheetConnectForm(s);
+  show(back, h('h2', null, 'Google Sheet'),
+    h('p', { class: 'muted' }, 'New rows in the sheet become leads every 15 minutes, tagged “Google Sheet”. Leads already here are never changed, and rows deleted from the sheet stay in Leads.'),
+    s.settings ? h('div', { class: 'item' }, h('p', null, 'Connected: ', h('strong', null, s.settings.label || `tab “${s.settings.tab}”`)),
+      h('div', { class: 'row' }, syncNow, founder && btn('Disconnect', async () => {
+        if (confirm('Stop syncing this sheet? Leads already added stay.') && (await sheetCall({ action: 'disconnect' }))) sheetPanel();
+      }))) : h('p', { class: 'empty' }, 'No sheet is connected.'),
+    summary, s.service_email && h('p', { class: 'help' }, 'Share the sheet with ', h('code', null, s.service_email), ' as Viewer.'), setup,
+    !founder && !s.settings && h('p', { class: 'muted' }, 'A founder connects the sheet.'));
+}
+
+function sheetConnectForm(s: Row) {
+  const area = h('div', { class: 'stack' });
+  const form = onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h3', null, s.settings ? 'Change the sheet' : 'Connect a sheet'),
+    h('fieldset', null,
+      input({ name: 'link', label: 'Sheet link', required: true, max: 500, help: 'Copy it from the browser’s address bar while the sheet is open.' }, s.settings ? `https://docs.google.com/spreadsheets/d/${s.settings.sheet_id}` : '', {}),
+      input({ name: 'tab', label: 'Tab name', required: true, max: 100 }, s.settings?.tab ?? 'Sheet1', {}),
+      input({ name: 'label', label: 'Label shown on leads (optional)', max: 100 }, s.settings?.label ?? '', {})),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Check connection'), area), async (f) => {
+    const t = await sheetCall({ action: 'test', link: f.link, tab: f.tab });
+    if (!t) return;
+    let mapping: Row = s.settings?.mapping ?? t.suggested;
+    const selects = FIELDS.map(([field, label]) => h('div', { class: 'field' }, h('label', { for: `sheet-${field}` }, field === 'name' ? 'Name (required)' : label),
+      opts([['', 'Not in this sheet'], ...t.headers.filter(Boolean).map((x: string) => [x, x] as [string, string])], mapping[field] ?? '', {
+        id: `sheet-${field}`, onchange: (ev: Event) => { mapping = { ...mapping, [field]: (ev.target as HTMLSelectElement).value }; } })));
+    fill(area, h('p', null, `Connected. ${t.headers.length} columns found.`), h('div', { class: 'map-grid' }, selects),
+      t.sample.length > 0 && table(t.headers, t.sample),
+      btn('Save and sync', async () => {
+        if (await sheetCall({ action: 'save', link: f.link, tab: f.tab, label: f.label, mapping: Object.fromEntries(Object.entries(mapping).filter(([, v]) => v)) })) sheetPanel();
+      }, false));
+  });
+  return form;
+}
+
+async function openProject(projectId: string) {
+  const m = await loadMoney();
+  const p = m?.projects.find((x) => x.id === projectId);
+  if (!m || !p) return msg('That project isn’t visible to you.');
+  window.history.replaceState(null, '', '#finance');
+  moneyView = 'projects';
+  projectForm(m, p);
+}
+
+// Project setup (FR-303): everything known from the enquiry is filled in; Save makes the customer and the project.
+async function setupProject(e: Row) {
+  const m = await loadMoney();
+  if (!m) return;
+  const matches = m.customers.filter((c) => c.email && c.email.toLowerCase() === e.email.toLowerCase());
+  const t = termsOf(e.offering_ids ?? [], m);
+  const staffList = Object.entries(m.staff) as [string, string][];
+  const final = h('output', { class: 'final', for: 'f-quoted f-discount' }, '—');
+  const num = (name: string, label: string, v: unknown, extra: Row = {}) => input({ name, label, type: 'number', ...extra }, v, {});
+  const form = onSubmit(h('form', { class: 'form', novalidate: true },
+    h('a', { class: 'link', href: `#enquiries/${e.id}` }, '← Back to the lead'),
+    h('h2', null, `Start project for ${e.name}`),
+    matches.length > 0 && h('fieldset', null, h('legend', null, 'This email already belongs to a client'),
+      matches.map((c) => h('label', { class: 'check field--full' }, h('input', { type: 'radio', name: 'match', value: `existing:${c.id}`, required: true }),
+        `Same client: ${c.name}${c.business ? ` (${c.business})` : ''}. Add this project to them.`)),
+      h('label', { class: 'check field--full' }, h('input', { type: 'radio', name: 'match', value: 'different_person', required: true }),
+        'A different person. Save them as a new client without this email, so they can’t see the other client’s projects.')),
+    h('fieldset', null, h('legend', null, 'The project'),
+      input({ name: 'title', label: 'Project title', required: true, max: 160 }, e.business || e.name, {}),
+      input({ name: 'description', label: 'Description', type: 'textarea', max: 4000 }, e.description, {}),
+      input({ name: 'requirements', label: 'Requirements', type: 'textarea', required: true, max: 4000 }, e.requirements, {}),
+      h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Services and products'),
+        h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
+          h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (e.offering_ids ?? []).includes(o.id) }), o.name)))),
+      input({ name: 'deliverables', label: 'Deliverables, one per line', type: 'textarea', max: 4000 }, '', {}),
+      input({ name: 'started_on', label: 'Start date', type: 'date' }, '', {}),
+      input({ name: 'target_on', label: 'Target delivery date', type: 'date' }, '', {})),
+    h('fieldset', null, h('legend', null, 'Team'),
+      staffList.length ? staffList.map(([sid, name]) => h('div', { class: 'team-row field--full' },
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', name: `on_${sid}` }), name),
+        h('input', { name: `fee_${sid}`, 'aria-label': `${name}: agreed fee (₹)`, placeholder: 'Agreed fee (₹)', class: 'inline-input', inputmode: 'decimal' }),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'lead', value: sid }), 'Lead')))
+        : h('p', { class: 'muted' }, 'Add employees under Employees to assign them.')),
+    h('fieldset', null, h('legend', null, 'Price'),
+      input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, '', {}),
+      num('discount', 'Discount %', 0, { help: '0 to 100, up to two decimals.' }),
+      h('p', { class: 'field--full' }, 'Final amount: ', final, h('span', { class: 'help' }, ' The 20/30/50 stages use this.'))),
+    h('fieldset', { disabled: !founderish() }, h('legend', null, 'Payment terms'),
+      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: t.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
+      num('trialDays', 'Trial days', t.trialDays ?? 14), num('balanceDays', 'Days to pay the balance', t.balanceDays ?? 5),
+      num('advancePct', 'Advance % (when no trial)', t.advancePct ?? ''),
+      h('p', { class: 'help field--full' }, founderish() ? 'Filled from the service’s default terms (Money settings).' : 'Only the founders change payment terms; the service’s defaults are used.')),
+    h('fieldset', null, h('legend', null, 'Delivery and ownership'),
+      num('revision_limit', 'Revisions included', ''), num('support_months', 'Support after delivery (months)', ''),
+      h('div', { class: 'field' }, h('label', { for: 'f-owner' }, 'Who owns the code and design after full payment'),
+        opts([['client', 'Client'], ['protonics', 'Protonics'], ['shared', 'Shared']], 'client', { id: 'f-owner', name: 'code_owner' })),
+      h('div', { class: 'field' }, h('label', { for: 'f-hosting' }, 'Hosting and domain owned by'),
+        opts([['client', 'Client'], ['protonics', 'Protonics']], 'client', { id: 'f-hosting', name: 'hosting_owner' })),
+      input({ name: 'access_needed', label: 'Access needed from the client (logins, brand files)', type: 'textarea', max: 1000 }, '', {})),
+    h('fieldset', null, h('legend', null, 'Client contact and billing'),
+      input({ name: 'contact_name', label: 'Contact for approvals: name', max: 120 }, e.name, {}),
+      input({ name: 'contact_phone', label: 'Contact for approvals: phone', type: 'tel', max: 20 }, e.phone, {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-updates' }, 'Send project updates by'),
+        opts([['whatsapp', 'WhatsApp'], ['email', 'Email']], 'whatsapp', { id: 'f-updates', name: 'updates_via' })),
+      input({ name: 'gst', label: 'GST number (if they need a GST invoice)', max: 15 }, '', {}),
+      input({ name: 'invoice_name', label: 'Name on the invoice, if different', max: 160 }, '', {})),
+    h('fieldset', null, h('legend', null, 'After delivery'),
+      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'recurring' }), 'A recurring service follows (for example monthly maintenance)'),
+      h('p', { class: 'help field--full' }, 'Set up its plan under Money → Subscriptions for now; it will be created from here in a later update.'),
+      input({ name: 'notes', label: 'Internal notes (never shown to the client)', type: 'textarea', max: 4000 }, '', {})),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Create project'), btn('Cancel', () => enquiryPage(e.id))),
+  ), async (f, el) => {
+    const quoted = toPaise(f.quoted);
+    const discount = Number(f.discount || 0);
+    if (quoted == null) return msg('Enter the quoted amount in rupees, like 20000 or 20,000.50.');
+    if (!(discount >= 0 && discount <= 100) || !/^\d+(\.\d{1,2})?$/.test(String(f.discount || 0))) return msg('Enter a discount from 0 to 100, with up to two decimals.');
+    const data = new FormData(el);
+    const team = staffList.filter(([sid]) => data.has(`on_${sid}`)).map(([sid]) => ({ staff_id: sid, fee: toPaise(f[`fee_${sid}`] || '0') ?? 0, lead: f.lead === sid }));
+    if (f.lead && !team.some((x) => x.lead)) return msg('The lead must also be ticked as on the team.');
+    const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
+    const [match, customerId] = (f.match ?? 'new').split(':');
+    const payload: ProjectSetup = {
+      enquiry_id: e.id, match: match as ProjectSetup['match'], customer_id: customerId,
+      title: f.title.trim(), description: f.description.trim(), requirements: f.requirements.trim(),
+      offering_ids: data.getAll('offering').map(String),
+      deliverables: f.deliverables.split('\n').map((x) => x.trim()).filter(Boolean),
+      started_on: f.started_on, target_on: f.target_on, quoted_price: quoted, discount_pct: discount,
+      terms: founderish() ? { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct')! } : {}) } : undefined,
+      revision_limit: n('revision_limit'), support_months: n('support_months'), code_owner: f.code_owner,
+      approval_contact: { name: f.contact_name.trim(), phone: f.contact_phone.trim() },
+      extra: { gst: f.gst.trim(), invoice_name: f.invoice_name.trim(), hosting_owner: f.hosting_owner, access_needed: f.access_needed.trim(),
+        updates_via: f.updates_via, recurring: 'recurring' in f },
+      notes: f.notes.trim(), team,
+    };
+    if (payload.terms && !payload.terms.trial && payload.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
+    const { data: pid, error } = await sb.rpc('convert_enquiry', { p: payload });
+    if (error) return msg(why(error.message));
+    openProject(pid as string);
+  });
+  const recompute = () => {
+    const q = toPaise((q2('#f-quoted') as HTMLInputElement).value);
+    const d = Number((q2('#f-discount') as HTMLInputElement).value || 0);
+    final.textContent = q == null || !(d >= 0 && d <= 100) ? '—' : `${inr(finalAmount(q, d))}${d ? ` (${inr(q)} less ${d}%)` : ''}`;
+  };
+  const q2 = (s: string) => form.querySelector(s)!;
+  form.addEventListener('input', recompute);
+  window.history.replaceState(null, '', `#enquiries/${e.id}`);
+  show(form);
+  recompute();
+}
+
+// What convert_enquiry receives (migration 0011): the contract between this form and the database.
+type ProjectSetup = {
+  enquiry_id: string; match: 'new' | 'existing' | 'different_person'; customer_id?: string;
+  title: string; description: string; requirements: string; offering_ids: string[]; deliverables: string[];
+  started_on: string; target_on: string; quoted_price: number; discount_pct: number; terms?: Terms;
+  revision_limit: number | null; support_months: number | null; code_owner: string;
+  approval_contact: { name: string; phone: string }; extra: Row; notes: string;
+  team: { staff_id: string; fee: number; lead: boolean }[];
+};
 
 const LABELS: [string, string][] = [['client', 'Client'], ['verified', 'Verified user'], ['public', 'Public']];
 async function reviews() {
@@ -418,7 +882,7 @@ async function website() {
     sb.from('page_versions').select('*').eq('page', 'home').order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(50),
     names('staff', 'name', 'user_id'),
   ]);
-  if (d.error || v.error) return msg(why((d.error ?? v.error).message));
+  if (d.error || v.error) return msg(why((d.error ?? v.error)!.message));
   const versions: Row[] = v.data ?? [];
   const live = versions.find((x) => isLive(x));
   draft = structuredClone(d.data?.sections ?? live?.sections ?? DEFAULT_SECTIONS);
@@ -644,13 +1108,13 @@ function dashboard(m: Money) {
   const overdue = m.dues.filter((d) => !d.paid_on && d.due_on < today());
   const spent = total(m.expenses);
   const months = [...new Set([...m.payments.map((p) => p.paid_on.slice(0, 7)), ...m.expenses.map((e) => e.spent_on.slice(0, 7))])].sort().reverse();
-  const completed = m.projects.filter((p) => p.status === 'completed');
+  const completed = m.projects.filter((p) => isDone(p.status));
   const delivered = m.projects.filter((p) => p.delivered_on);
   const cards: [string, string, string, () => Kid][] = [
     ['completed', 'Completed projects', String(completed.length), () => table(['Completed', 'Project', 'Customer', 'Agreed price'],
       completed.map((p) => [p.completed_on ?? '', p.title, customer(p.customer_id), p.agreed_price != null ? inr(p.agreed_price) : '']))],
     ['delivered', 'Delivered projects', String(delivered.length), () => table(['Delivered', 'Project', 'Customer', 'Status'],
-      delivered.map((p) => [p.delivered_on, p.title, customer(p.customer_id), cap(p.status)]))],
+      delivered.map((p) => [p.delivered_on, p.title, customer(p.customer_id), statusLabel(p.status)]))],
     ['reviews', 'Reviews', String(m.reviews.approved), () => h('p', null,
       `${m.reviews.approved} approved and shown on the site${m.reviews.pending != null ? `; ${m.reviews.pending} waiting for moderation` : ''}.`)],
     ['revenue', 'Revenue', inr(revenue), () => [
@@ -689,15 +1153,14 @@ function projectList(m: Money) {
     m.projects.map((p) => {
       const paid = net(m.payments.filter((x) => x.project_id === p.id));
       const pr = p.agreed_price != null ? progress(p.agreed_price, p.terms, paid, p) : null;
-      return h('div', { class: 'item row' }, h('strong', null, p.title), h('span', { class: 'tag' }, cap(p.status)),
+      return h('div', { class: 'item row' }, h('strong', null, p.title), h('span', { class: 'tag' }, statusLabel(p.status)),
         h('span', { class: 'muted' }, customer(p.customer_id)),
         p.agreed_price != null ? h('span', null, `${inr(paid)} of ${inr(p.agreed_price)}`) : h('span', { class: 'muted' }, 'Price not agreed yet'),
-        pr?.next && !['rejected', 'cancelled'].includes(p.status) && h('span', { class: 'muted' }, `Next: ${pr.nextLabel}, ${inr(pr.dueNow)}${pr.due_on ? ` by ${pr.due_on}` : ''}`),
+        pr?.next && !isClosed(p.status) && h('span', { class: 'muted' }, `Next: ${pr.nextLabel}, ${inr(pr.dueNow)}${pr.due_on ? ` by ${pr.due_on}` : ''}`),
         btn('Open', () => projectForm(m, p)));
     }));
 }
 
-const STATUSES: [string, string][] = [['proposal', 'Proposal'], ['active', 'Active (approved to start)'], ['delivered', 'Delivered'], ['completed', 'Completed'], ['rejected', 'Rejected in trial'], ['cancelled', 'Cancelled']];
 
 function projectForm(m: Money, p: Row = {}) {
   const ro = !can('finance', p.id ? 'edit' : 'add');
@@ -715,8 +1178,13 @@ function projectForm(m: Money, p: Row = {}) {
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Services and products'),
         h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
           h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (p.offering_ids ?? []).includes(o.id) }), o.name)))),
-      input({ name: 'price', label: 'Agreed price (₹)', help: 'Agreed privately with the client. Leave empty until agreed.' }, rupees(p.agreed_price), {}),
-      h('div', { class: 'field' }, h('label', { for: 'f-status' }, 'Status'), opts(STATUSES, p.status ?? 'proposal', { id: 'f-status', name: 'status' })),
+      p.quoted_price != null
+        ? [input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, rupees(p.quoted_price), {}),
+          input({ name: 'discount', label: 'Discount %', type: 'number' }, p.discount_pct ?? 0, {}),
+          h('p', { class: 'help field--full' }, `Final amount ${inr(p.agreed_price)}: the quoted amount less the discount. The 20/30/50 stages use it.`)]
+        : input({ name: 'price', label: 'Agreed price (₹)', help: 'Agreed privately with the client. Leave empty until agreed.' }, rupees(p.agreed_price), {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-status' }, 'Status'), opts(STATUS_CHOICES.some(([v]) => v === p.status) || !p.status ? STATUS_CHOICES : [...STATUS_CHOICES, [p.status, statusLabel(p.status)]], p.status ?? 'proposal', { id: 'f-status', name: 'status' }),
+        h('span', { class: 'help' }, 'Saving a status fills in its date below if it is empty. “Delivered” starts the trial.')),
       date('started_on', 'Approved to start'), date('design_approved_on', 'Design approved'), date('delivered_on', 'Delivered'),
       date('completed_on', 'Completed'), date('rejected_on', 'Rejected on'),
       num('support_months', 'Support (months)', p.support_months), num('revision_limit', 'Revisions included', p.revision_limit), num('revisions_used', 'Revisions used', p.revisions_used ?? 0),
@@ -734,11 +1202,16 @@ function projectForm(m: Money, p: Row = {}) {
       })),
   ), async (f, el) => {
     const offering_ids = new FormData(el).getAll('offering').map(String);
-    const price = f.price.trim() ? toPaise(f.price) : null;
-    if (f.price.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
+    // Projects set up from an enquiry keep quote and discount; the final amount follows from them (FR-303).
+    const quoted = p.quoted_price != null ? toPaise(f.quoted) : null;
+    const discount = Number(f.discount || 0);
+    if (p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
+    const price = quoted != null ? finalAmount(quoted, discount) : f.price?.trim() ? toPaise(f.price) : null;
+    if (quoted == null && f.price?.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
     const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
     const out: Row = {
       customer_id: f.customer_id, title: f.title.trim(), offering_ids, agreed_price: price, status: f.status,
+      ...(quoted != null ? { quoted_price: quoted, discount_pct: discount } : {}),
       started_on: f.started_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
       completed_on: f.completed_on || null, rejected_on: f.rejected_on || null,
       support_months: n('support_months'), revision_limit: n('revision_limit'), revisions_used: n('revisions_used') ?? 0, notes: f.notes.trim() || null,
@@ -797,12 +1270,12 @@ function projectMoney(m: Money, p: Row) {
     p.agreed_price == null ? h('p', { class: 'muted' }, 'Add the agreed price to see the payment schedule.') : [
       table(['Stage', '%', 'Amount', 'Due'], schedule(p.agreed_price, t, p).map((s) => [s.label, `${s.pct}%`, inr(s.amount), s.due_on ?? ''])),
       h('p', null, `Received ${inr(paid)} of ${inr(p.agreed_price)}.`,
-        ['rejected', 'cancelled'].includes(p.status) ? ` ${cap(p.status)}: no further payments are due.`
+        isClosed(p.status) ? ` ${statusLabel(p.status)}: no further payments are due.`
           : pr?.next ? ` Next: ${pr.nextLabel}, ${inr(pr.dueNow)} due${pr.due_on ? ` by ${pr.due_on}` : ''}.` : ' Fully paid.'),
     ],
     trialEnd && h('p', null, `Trial ends ${trialEnd}.`,
-      p.status === 'delivered' && today() > trialEnd ? h('strong', null, ' Trial ended: decision needed (no automatic action).') : null),
-    t.trial && p.status === 'rejected' && p.rejected_on && p.agreed_price != null && (() => {
+      ['delivered', 'trial'].includes(p.status) && today() > trialEnd ? h('strong', null, ' Trial ended: decision needed (no automatic action).') : null),
+    t.trial && ['rejected', 'refund_requested'].includes(p.status) && p.rejected_on && p.agreed_price != null && (() => {
       const r = refundPlan(p.agreed_price, p.rejected_on);
       return [h('h4', null, 'Refunds after rejection'),
         table(['Refund', 'Amount', 'Due by'], r.refunds.map((x, i) => [i ? 'Second refund' : 'First refund', inr(x.amount), x.due_on])),
@@ -878,7 +1351,7 @@ function paymentList(m: Money) {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
       let rows: ReturnType<typeof parsePaymentsCsv>;
-      try { rows = parsePaymentsCsv(await file.text(), m.projects, m.payments); } catch (err) { return msg((err as Error).message); }
+      try { rows = parsePaymentsCsv(await file.text(), m.projects as { id: string; title: string }[], m.payments as Parameters<typeof parsePaymentsCsv>[2]); } catch (err) { return msg((err as Error).message); }
       const fresh = rows.filter((r) => r.status === 'new');
       preview.replaceChildren(
         table(['Line', 'Result', 'Project', 'Date', 'Amount', 'Reference'], rows.map((r) => [String(r.line), r.status === 'new' ? 'New' : r.status === 'duplicate' ? 'Duplicate, skipped' : `Error: ${r.reason}`,
@@ -937,26 +1410,9 @@ async function mine() {
     table(['Project', 'Customer', 'Status', 'My fee', 'Paid to me', 'Outstanding'], projects.map((x: Row) => {
       const fee = (a.data ?? []).find((y: Row) => y.project_id === x.id)?.fee ?? 0;
       const got = total(pays.filter((y: Row) => y.project_id === x.id));
-      return [x.title, x.customer_business || x.customer_name, cap(x.status), inr(fee), inr(got), inr(Math.max(0, fee - got))];
+      return [x.title, x.customer_business || x.customer_name, statusLabel(x.status), inr(fee), inr(got), inr(Math.max(0, fee - got))];
     })),
     h('h3', null, 'My pay'), table(['Date', 'For', 'Amount'], pays.map((y: Row) => [y.paid_on, projects.find((x: Row) => x.id === y.project_id)?.title ?? 'Monthly pay', inr(y.amount)])));
-}
-
-// "Start project" on an enquiry: customer + draft project with the enquiry's details (DECISIONS D38).
-async function startProject(e: Row) {
-  const { data: existing } = await sb.from('customers').select('id').eq('enquiry_id', e.id).maybeSingle();
-  let customerId = existing?.id;
-  if (!customerId) {
-    const c = await save(sb.from('customers').insert({ name: e.name, business: e.business, email: e.email, phone: e.phone, enquiry_id: e.id }).select());
-    if (!c) return;
-    customerId = c[0].id;
-  }
-  const m = await loadMoney();
-  if (!m) return;
-  const already = m.projects.find((p) => p.customer_id === customerId);
-  if (already) { window.history.replaceState(null, '', '#finance'); moneyView = 'projects'; return projectForm(m, already); }
-  const p = await save(sb.from('projects').insert({ customer_id: customerId, title: e.business || e.name, offering_ids: e.offering_ids ?? [], status: 'proposal', terms: termsOf(e.offering_ids ?? [], m) }).select());
-  if (p) { window.history.replaceState(null, '', '#finance'); moneyView = 'projects'; projectForm((await loadMoney()) ?? m, p[0]); }
 }
 
 // Per-service payment policy in the Catalog editor (REQUIREMENTS §21): founders and co-founder only.
@@ -1197,7 +1653,7 @@ async function reportsPanel() {
     h('div', { class: 'stats' },
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
-    h('p', { class: 'muted' }, 'Emails go out every 30 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
+    h('p', { class: 'muted' }, 'Emails go out every 15 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
     h('h3', null, 'Recent emails'),
     table(['Queued', 'Type', 'To', 'Subject', 'Status'], (r[3].data ?? []).map((m: Row) => [when(m.created_at), KIND[m.kind] ?? m.kind, m.to_email, m.subject,
       m.status === 'failed' ? h('div', { class: 'row' }, h('span', { class: 'urgent' }, 'Failed'),

@@ -83,7 +83,10 @@ export function fullReport(r: ReportData) {
   };
 }
 
-const STATUS: Record<string, string> = { proposal: 'proposal', active: 'in progress', delivered: 'delivered' };
+const STATUS: Record<string, string> = {
+  proposal: 'proposal', approved: 'in progress', design_approved: 'in progress, design approved', trial: 'delivered, in trial',
+  active: 'in progress', delivered: 'delivered',   // old statuses, until migration 0012
+};
 export function limitedReport(r: LimitedData, name: string) {
   const projects = r.projects.length
     ? r.projects.map((p) => `• ${p.title}: ${STATUS[p.status] ?? p.status}${p.changes ? ` (${count(p.changes, 'update')} today)` : ''}`).join('\n')

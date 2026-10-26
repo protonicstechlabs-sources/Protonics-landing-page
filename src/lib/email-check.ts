@@ -45,11 +45,20 @@ async function receivesMail(domain: string) {
   return false;
 }
 
+// The checks that need no network: format and disposable domains. null when fine.
+export function offlineProblem(raw: string): string | null {
+  const email = raw.trim();
+  if (!wellFormed(email)) return 'Enter a valid email address.';
+  return isDisposable(email.slice(email.lastIndexOf('@') + 1).toLowerCase()) ? CANT_RECEIVE : null;
+}
+// Big providers obviously receive mail: no DNS lookup needed (Workers have a per-request limit on lookups).
+export const isKnownProvider = (email: string) => COMMON.includes(email.trim().slice(email.trim().lastIndexOf('@') + 1).toLowerCase());
+
 export async function checkEmail(raw: string): Promise<EmailCheck> {
   const email = raw.trim();
-  if (!wellFormed(email)) return { ok: false, error: 'Enter a valid email address.' };
+  const problem = offlineProblem(email);
+  if (problem) return { ok: false, error: problem };
   const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
-  if (isDisposable(domain)) return { ok: false, error: CANT_RECEIVE };
   const hit = known.get(domain);
   if (hit && hit.until > Date.now()) return hit.ok ? { ok: true } : { ok: false, error: CANT_RECEIVE };
   try {
