@@ -4,9 +4,8 @@
   "compatibility_flags": ["nodejs_compat"],
   // Astro handles requests; src/worker.ts adds the daily billing check.
   "main": "./src/worker.ts",
-  // Free cron triggers (src/lib/cron.ts): billing check 06:00 IST, daily report 21:30 IST, email queue and the
-  // Google Sheet lead sync every 15 minutes.
-  "triggers": { "crons": ["30 0 * * *", "0 16 * * *", "*/15 * * * *"] },
+  // Free cron triggers (src/lib/cron.ts): billing check 06:00 IST, daily report 21:30 IST, email queue every 30 minutes.
+  "triggers": { "crons": ["30 0 * * *", "0 16 * * *", "*/30 * * * *"] },
   // No values here: every setting (keys and public ones alike) is an encrypted secret on the worker,
   // added in Cloudflare → Workers & Pages → protonics-web → Settings → Variables and Secrets.
   // Local development reads them from .dev.vars (git-ignored). See docs/DEPLOY.md.

@@ -7,6 +7,7 @@ import { fullReport } from '../lib/report';
 import { STATUS_CHOICES, TRIAL_TERMS, addMonths, finalAmount, inr, isClosed, isDone, parsePaymentsCsv, progress, refundPlan, schedule, statusLabel, toPaise, trialEndsOn, type Terms } from '../lib/money';
 import { PAGE_SIZE, orderEnquiries, pageOf } from '../lib/enquiry-list';
 import { autoMap, checkRows, FIELDS, MAX_BYTES, MAX_ROWS, readLeadFile, toLeads } from '../lib/lead-file';
+import { deadlines, matchesSearch, stageOf } from '../lib/project-view';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -47,6 +48,9 @@ const state = (r: Row) => (!r.publish_at ? 'Draft' : isLive(r) ? 'Live' : `Sched
 // ===== Permissions (mirror of has_perm in the migration) =====
 const AREAS: [string, string, string[]][] = [
   ['enquiries', 'Leads', ['view', 'add', 'edit', 'delete']],
+  // Projects and Clients also have a scope: every record, or only the ones the person is assigned to (migration 0014).
+  ['projects', 'Projects', ['view', 'add', 'edit', 'delete']],
+  ['clients', 'Clients', ['view', 'add', 'edit', 'delete']],
   ['reviews', 'Reviews', ['view', 'approve', 'delete']],
   ['catalog', 'Catalog', ['view', 'add', 'edit', 'delete']],
   ['work', 'Our Work', ['view', 'add', 'edit', 'delete']],
@@ -86,6 +90,7 @@ const why = (m = '') =>
   : m.includes('converted') ? 'A project was started from this enquiry, so it can’t be deleted.'
   : m.includes('bad_meeting') ? 'Choose a meeting type, a date and a time.'
   : m.includes('projects_final_price') ? 'The final amount must be the quoted amount less the discount.'
+  : m.includes('former_employee') ? 'This person was deleted, so their record can’t be changed.'
   : m.includes('not_found') ? 'This was changed or removed in the meantime. Please reload.'
   : m.includes('not_allowed') ? 'You don’t have permission to do that.'
   : m.includes('payments_reference') ? 'A payment with that reference is already recorded, so it wasn’t counted twice.'
@@ -208,7 +213,7 @@ async function start() {
 const panel = () => q('[data-panel]');
 const fill = (el: Element, ...kids: Kid[]) => el.replaceChildren(...(kids.flat(9 as 1).filter(Boolean) as Node[]));
 const show = (...kids: Kid[]) => fill(panel(), ...kids);
-const PANELS: Record<string, (sub?: string) => Promise<unknown>> = { enquiries, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, privacy: privacyPanel, employees, history, account };
+const PANELS: Record<string, (sub?: string) => Promise<unknown>> = { enquiries, projects: projectsPanel, clients: clientsPanel, reviews, catalog, work, editor: website, finance: money, mine, analytics: analyticsPanel, reports: reportsPanel, privacy: privacyPanel, employees, history, account };
 const tabs = () => [...AREAS.filter(([a]) => can(a, 'view')).map(([a, l]) => [a, l]),
   ...(can('finance', 'view') ? [] : [['mine', 'My work']]), ...(['founder', 'cofounder'].includes(me.role) ? [['reports', 'Reports and emails'], ['privacy', 'Privacy requests']] : []),
   ['account', 'Your password']];
@@ -227,6 +232,9 @@ addEventListener('hashchange', () => me && route());
 
 const names = async (table: string, col = 'name', key = 'id') =>
   Object.fromEntries(((await sb.from(table).select(`${key}, ${col}`)).data ?? []).map((r: Row) => [r[key], r[col]]));
+// Staff names, with "(Former employee)" after anyone whose login was deleted: their past work keeps their name.
+const staffNames = async () => Object.fromEntries(((await sb.from('staff').select('user_id, name, deleted_at')).data ?? [])
+  .map((r: Row) => [r.user_id, r.deleted_at ? `${r.name} (Former employee)` : r.name]));
 const empty = (rows: Row[] | null, text: string) => (rows?.length ? null : h('p', { class: 'muted' }, text));
 
 // ===== Enquiries (Admin v2 Slice 3, FR-301–304): list, enquiry page, Start project =====
@@ -257,19 +265,18 @@ function retarget(el: HTMLElement, prefix: string) {
   return el;
 }
 
-const SOURCE: Row = { website: '', manual: 'Added by hand', import: 'Imported', sheet: 'Google Sheet' };
+const SOURCE: Row = { website: '', manual: 'Added by hand', import: 'Imported' };
 type LeadFilter = 'open' | 'closed' | 'deleted';
 let enqFilter: LeadFilter = 'open';
 
 async function enquiries(sub?: string) {
   if (sub === 'add') return addLeads();
-  if (sub === 'sheet') return sheetPanel();
   if (sub) return enquiryPage(sub);
   const base = sb.from('enquiries').select('id, name, urgent, status, source, preferred_at, flexible_window, created_at, deleted_at')
     .order('created_at', { ascending: false }).limit(2000);
   const query = enqFilter === 'deleted' ? base.not('deleted_at', 'is', null)
     : enqFilter === 'closed' ? base.is('deleted_at', null).eq('status', 'closed')
-    : base.is('deleted_at', null).not('status', 'in', '(closed,converted)');   // converted leads live in Customers and Projects
+    : base.is('deleted_at', null).not('status', 'in', '(closed,converted)');   // converted leads live in Clients and Projects
   const [{ data, error }, meet] = await Promise.all([query, sb.from('enquiry_meetings').select('enquiry_id, at')]);
   if (error || meet.error) return msg(why((error ?? meet.error)!.message));
   const { upcoming, none, earlier } = orderEnquiries(data as any[], meet.data ?? []);
@@ -283,19 +290,18 @@ async function enquiries(sub?: string) {
   const go = (n: number) => () => { enqPage = n; enquiries(); };
   const filters: [LeadFilter, string][] = [['open', 'Open'], ['closed', 'Closed'], ...(can('enquiries', 'delete') ? [['deleted', 'Deleted (last 30 days)'] as [LeadFilter, string]] : [])];
   const intro: Record<LeadFilter, string> = {
-    open: 'Soonest meeting first. A lead stays here until a project starts; then it moves to Money → Customers and Projects.',
+    open: 'Soonest meeting first. A lead stays here until a project starts; then it moves to Clients and Projects.',
     closed: 'Leads closed without becoming a customer. Change the status on a lead to reopen it.',
     deleted: 'Deleted as spam or scam. Open one to restore it; after 30 days it is erased.',
   };
   show(
     h('div', { class: 'row' }, h('h2', null, 'Leads'),
-      can('enquiries', 'add') && h('a', { class: 'btn', href: '#enquiries/add' }, 'Add / Import'),
-      can('enquiries', 'add') && h('a', { class: 'btn btn--quiet', href: '#enquiries/sheet' }, 'Google Sheet')),
+      can('enquiries', 'add') && h('a', { class: 'btn', href: '#enquiries/add' }, 'Add / Import')),
     h('nav', { class: 'chips', 'aria-label': 'Which leads' }, filters.map(([k, label]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(enqFilter === k), onclick: () => { enqFilter = k; enqPage = 0; enquiries(); } }, label))),
     h('p', { class: 'muted' }, intro[enqFilter]),
     !data.length && h('p', { class: 'empty' }, enqFilter === 'open'
-      ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import or a Google Sheet.'
+      ? 'No open leads. They arrive from the “Tell us about your project” form, and you can add them with Add / Import.'
       : enqFilter === 'closed' ? 'No closed leads.' : 'Nothing was deleted in the last 30 days.'),
     upcoming.length > 0 && [h('h3', null, 'Upcoming meetings'), h('ul', { class: 'list' }, pageOf(upcoming, enqPage).map(row))],
     pages > 1 && h('nav', { class: 'row pager', 'aria-label': 'Pages of upcoming meetings' },
@@ -318,8 +324,8 @@ async function enquiryPage(id: string) {
     sb.from('enquiries').select('*').eq('id', id).maybeSingle(),
     sb.from('enquiry_notes').select('*').eq('enquiry_id', id).order('created_at', { ascending: false }),
     sb.from('enquiry_meetings').select('*').eq('enquiry_id', id).order('at'),
-    names('offerings'), names('staff', 'name', 'user_id'),
-    can('finance', 'view') ? sb.from('projects').select('id').eq('enquiry_id', id).maybeSingle() : Promise.resolve({ data: null }),
+    names('offerings'), staffNames(),
+    can('projects', 'view') ? sb.from('projects').select('id').eq('enquiry_id', id).maybeSingle() : Promise.resolve({ data: null }),
     sb.from('lead_canvas').select('*').eq('enquiry_id', id).maybeSingle(),
   ]);
   const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
@@ -402,7 +408,7 @@ async function enquiryPage(id: string) {
       if (await rpcDone('delete_enquiry', { p_id: id, p_reason: f.reason })) location.hash = '#enquiries';
     }));
   const restorable = e.deleted_at && Date.parse(e.deleted_at) > Date.now() - 30 * 86400e3;
-  const startable = !converted && !e.deleted_at && can('finance', 'add') && can('enquiries', 'edit');
+  const startable = !converted && !e.deleted_at && can('projects', 'add') && can('enquiries', 'edit');
 
   show(back,
     h('div', { class: 'row' }, h('h2', null, e.name), e.urgent && h('span', { class: 'urgent' }, 'Urgent'),
@@ -524,76 +530,7 @@ function importPreview(work: HTMLElement, fileName: string, grid: string[][]) {
   check();
 }
 
-// ----- Google Sheet (D104) -----
-async function sheetCall(body: Row) {
-  const res = await fetch('/api/admin/lead-sheet', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
-    body: JSON.stringify(body) }).catch(() => null);
-  const out = await res?.json().catch(() => null);
-  if (!res?.ok) { msg(out?.error ?? 'Could not reach the server. Check your connection and try again.'); return null; }
-  msg();
-  return out;
-}
-
-async function sheetPanel() {
-  const back = h('a', { class: 'link', href: '#enquiries' }, '← All leads');
-  const s = await sheetCall({ action: 'status' });
-  if (!s) return show(back);
-  const st = s.status;
-  const summary = st && h('section', { class: 'item' }, h('h3', null, 'Last sync'),
-    h('p', null, `${when(st.last_sync_at)}: `, st.ok ? `${st.added} new lead${st.added === 1 ? '' : 's'} added, ${st.already} already in Leads, ${st.skipped} row${st.skipped === 1 ? '' : 's'} skipped.`
-      : h('strong', null, `Failed: ${st.error}`)),
-    st.problems?.length > 0 && h('ul', null, st.problems.map((p: Row) => h('li', null, `Row ${p.row}: ${p.problem}`))));
-  const syncNow = s.settings && btn('Sync now', async (ev?: Event) => {
-    const b = (ev?.currentTarget ?? null) as HTMLButtonElement | null;
-    if (b) b.disabled = true;
-    if (await sheetCall({ action: 'sync' })) sheetPanel(); else if (b) b.disabled = false;
-  }, false);
-  const founder = me.role === 'founder';
-  const setup = !s.service_email
-    ? h('p', { class: 'item' }, 'The Google service account isn’t set up yet. Follow the steps in docs/GOOGLE-SHEET-SYNC.md (Google Cloud, then the GOOGLE_SERVICE_ACCOUNT secret in Cloudflare).')
-    : founder && sheetConnectForm(s);
-  show(back, h('h2', null, 'Google Sheet'),
-    h('p', { class: 'muted' }, 'New rows in the sheet become leads every 15 minutes, tagged “Google Sheet”. Leads already here are never changed, and rows deleted from the sheet stay in Leads.'),
-    s.settings ? h('div', { class: 'item' }, h('p', null, 'Connected: ', h('strong', null, s.settings.label || `tab “${s.settings.tab}”`)),
-      h('div', { class: 'row' }, syncNow, founder && btn('Disconnect', async () => {
-        if (confirm('Stop syncing this sheet? Leads already added stay.') && (await sheetCall({ action: 'disconnect' }))) sheetPanel();
-      }))) : h('p', { class: 'empty' }, 'No sheet is connected.'),
-    summary, s.service_email && h('p', { class: 'help' }, 'Share the sheet with ', h('code', null, s.service_email), ' as Viewer.'), setup,
-    !founder && !s.settings && h('p', { class: 'muted' }, 'A founder connects the sheet.'));
-}
-
-function sheetConnectForm(s: Row) {
-  const area = h('div', { class: 'stack' });
-  const form = onSubmit(h('form', { class: 'form', novalidate: true },
-    h('h3', null, s.settings ? 'Change the sheet' : 'Connect a sheet'),
-    h('fieldset', null,
-      input({ name: 'link', label: 'Sheet link', required: true, max: 500, help: 'Copy it from the browser’s address bar while the sheet is open.' }, s.settings ? `https://docs.google.com/spreadsheets/d/${s.settings.sheet_id}` : '', {}),
-      input({ name: 'tab', label: 'Tab name', required: true, max: 100 }, s.settings?.tab ?? 'Sheet1', {}),
-      input({ name: 'label', label: 'Label shown on leads (optional)', max: 100 }, s.settings?.label ?? '', {})),
-    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Check connection'), area), async (f) => {
-    const t = await sheetCall({ action: 'test', link: f.link, tab: f.tab });
-    if (!t) return;
-    let mapping: Row = s.settings?.mapping ?? t.suggested;
-    const selects = FIELDS.map(([field, label]) => h('div', { class: 'field' }, h('label', { for: `sheet-${field}` }, field === 'name' ? 'Name (required)' : label),
-      opts([['', 'Not in this sheet'], ...t.headers.filter(Boolean).map((x: string) => [x, x] as [string, string])], mapping[field] ?? '', {
-        id: `sheet-${field}`, onchange: (ev: Event) => { mapping = { ...mapping, [field]: (ev.target as HTMLSelectElement).value }; } })));
-    fill(area, h('p', null, `Connected. ${t.headers.length} columns found.`), h('div', { class: 'map-grid' }, selects),
-      t.sample.length > 0 && table(t.headers, t.sample),
-      btn('Save and sync', async () => {
-        if (await sheetCall({ action: 'save', link: f.link, tab: f.tab, label: f.label, mapping: Object.fromEntries(Object.entries(mapping).filter(([, v]) => v)) })) sheetPanel();
-      }, false));
-  });
-  return form;
-}
-
-async function openProject(projectId: string) {
-  const m = await loadMoney();
-  const p = m?.projects.find((x) => x.id === projectId);
-  if (!m || !p) return msg('That project isn’t visible to you.');
-  window.history.replaceState(null, '', '#finance');
-  moneyView = 'projects';
-  projectForm(m, p);
-}
+const openProject = (projectId: string) => { location.hash = `#projects/${projectId}`; };
 
 // Project setup (FR-303): everything known from the enquiry is filled in; Save makes the customer and the project.
 async function setupProject(e: Row) {
@@ -601,7 +538,7 @@ async function setupProject(e: Row) {
   if (!m) return;
   const matches = m.customers.filter((c) => c.email && c.email.toLowerCase() === e.email.toLowerCase());
   const t = termsOf(e.offering_ids ?? [], m);
-  const staffList = Object.entries(m.staff) as [string, string][];
+  const staffList = m.pick;
   const final = h('output', { class: 'final', for: 'f-quoted f-discount' }, '—');
   const num = (name: string, label: string, v: unknown, extra: Row = {}) => input({ name, label, type: 'number', ...extra }, v, {});
   const form = onSubmit(h('form', { class: 'form', novalidate: true },
@@ -625,7 +562,7 @@ async function setupProject(e: Row) {
     h('fieldset', null, h('legend', null, 'Team'),
       staffList.length ? staffList.map(([sid, name]) => h('div', { class: 'team-row field--full' },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', name: `on_${sid}` }), name),
-        h('input', { name: `fee_${sid}`, 'aria-label': `${name}: agreed fee (₹)`, placeholder: 'Agreed fee (₹)', class: 'inline-input', inputmode: 'decimal' }),
+        can('finance', 'add') && h('input', { name: `fee_${sid}`, 'aria-label': `${name}: agreed fee (₹)`, placeholder: 'Agreed fee (₹)', class: 'inline-input', inputmode: 'decimal' }),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'lead', value: sid }), 'Lead')))
         : h('p', { class: 'muted' }, 'Add employees under Employees to assign them.')),
     h('fieldset', null, h('legend', null, 'Price'),
@@ -880,7 +817,7 @@ async function website() {
   const [d, v, who] = await Promise.all([
     sb.from('page_drafts').select('*').eq('page', 'home').maybeSingle(),
     sb.from('page_versions').select('*').eq('page', 'home').order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(50),
-    names('staff', 'name', 'user_id'),
+    staffNames(),
   ]);
   if (d.error || v.error) return msg(why((d.error ?? v.error)!.message));
   const versions: Row[] = v.data ?? [];
@@ -1034,7 +971,7 @@ async function website() {
 // permission; employees get "My work" instead (assigned projects without prices, and their own pay).
 type Money = {
   customers: Row[]; projects: Row[]; payments: Row[]; empPay: Row[]; expenses: Row[]; assignments: Row[];
-  offerings: Row[]; staff: Row; reviews: { approved: number; pending: number | null };
+  offerings: Row[]; staff: Row; people: Row[]; pick: [string, string][]; team: Row[]; reviews: { approved: number; pending: number | null };
   subs: Row[]; dues: Row[]; alerts: Row[]; tasks: Row[]; labels: Row[]; settings: Row; queued: number;
 };
 let moneyView = 'dashboard';
@@ -1072,16 +1009,21 @@ async function loadMoney(): Promise<Money | null> {
     sb.from('billing_tasks').select('*').order('created_at', { ascending: false }).limit(200),
     sb.from('customer_labels').select('*'),
     sb.from('app_settings').select('*'),
+    sb.from('staff').select('user_id, name, active, deleted_at').order('name'),
+    sb.from('project_team').select('*'),
   ]);
   const bad = r.find((x) => x.error);
   if (bad) return msg(why(bad.error!.message)), null;
-  const [customers, projects, payments, empPay, expenses, assignments, offeringRows, policies, subs, dues, alerts, tasks, labels, settingRows] = r.map((x) => x.data ?? []);
+  const [customers, projects, payments, empPay, expenses, assignments, offeringRows, policies, subs, dues, alerts, tasks, labels, settingRows, people, team] = r.map((x) => x.data ?? []);
   const offerings = offeringRows.map((o: Row) => ({ ...o, payment_policy: policies.find((p: Row) => p.offering_id === o.id)?.policy }));
   const settings = Object.fromEntries(settingRows.map((x: Row) => [x.key, x.value]));
   const queued = (await sb.from('email_queue').select('id', { count: 'exact', head: true }).is('sent_at', null)).count ?? 0;
   const approved = (await sb.from('public_reviews').select('id', { count: 'exact', head: true })).count ?? 0;
   const pending = can('reviews', 'view') ? (await sb.from('reviews').select('id', { count: 'exact', head: true }).eq('status', 'pending')).count : null;
-  return { customers, projects, payments, empPay, expenses, assignments, offerings, staff: await names('staff', 'name', 'user_id'), reviews: { approved, pending },
+  // Staff rows are visible only to people who can see Employees; the project team view names everyone on a project.
+  const staff: Row = Object.fromEntries([...team, ...people].map((x: Row) => [x.staff_id ?? x.user_id, x.name + (x.former || x.deleted_at ? ' (Former employee)' : '')]));
+  const pick = people.filter((x: Row) => x.active && !x.deleted_at).map((x: Row) => [x.user_id, x.name] as [string, string]);
+  return { customers, projects, payments, empPay, expenses, assignments, offerings, staff, people, pick, team, reviews: { approved, pending },
     subs, dues, alerts, tasks, labels, settings, queued };
 }
 
@@ -1089,10 +1031,10 @@ async function money() {
   const m = await loadMoney();
   if (!m) return;
   const todo = pendingTasks(m).length;
-  const views: [string, string][] = [['dashboard', 'Dashboard'], ['projects', 'Projects'], ['subscriptions', 'Subscriptions'], ['customers', 'Customers'], ['payments', 'Payments'],
+  const views: [string, string][] = [['dashboard', 'Dashboard'], ['subscriptions', 'Subscriptions'], ['payments', 'Payments'],
     ['alerts', todo ? `Alerts and tasks (${todo})` : 'Alerts and tasks'], ['team', 'Team pay'], ['expenses', 'Expenses']];
   const go = (k: string) => { moneyView = k; money(); };
-  const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, projects: projectList, subscriptions: subscriptionList, customers: customerList, payments: paymentList, alerts: alertList, team: teamPay, expenses: expenseList };
+  const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, subscriptions: subscriptionList, payments: paymentList, alerts: alertList, team: teamPay, expenses: expenseList };
   show(h('div', { class: 'row' }, h('h2', null, 'Money'), h('span', { class: 'tag' }, 'Provisional: accounting rules pending')),
     h('nav', { class: 'chips', 'aria-label': 'Money sections' }, views.map(([k, l]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(moneyView === k), onclick: () => go(k) }, l))),
@@ -1145,86 +1087,235 @@ function dashboard(m: Money) {
   return [notice, grid, h('p', { class: 'muted' }, 'Totals since the start. Revenue is payments received minus refunds; profit is revenue minus expenses. Select a total for its breakdown.'), detail];
 }
 
-function projectList(m: Money) {
-  const customer = (id: string) => m.customers.find((c) => c.id === id)?.name ?? '';
-  return h('section', { class: 'stack' },
-    h('div', { class: 'row' }, h('h3', null, 'Projects'), can('finance', 'add') && btn('New project', () => projectForm(m), false)),
-    empty(m.projects, 'No projects yet. Start one from an enquiry, or here.'),
-    m.projects.map((p) => {
-      const paid = net(m.payments.filter((x) => x.project_id === p.id));
-      const pr = p.agreed_price != null ? progress(p.agreed_price, p.terms, paid, p) : null;
-      return h('div', { class: 'item row' }, h('strong', null, p.title), h('span', { class: 'tag' }, statusLabel(p.status)),
-        h('span', { class: 'muted' }, customer(p.customer_id)),
-        p.agreed_price != null ? h('span', null, `${inr(paid)} of ${inr(p.agreed_price)}`) : h('span', { class: 'muted' }, 'Price not agreed yet'),
-        pr?.next && !isClosed(p.status) && h('span', { class: 'muted' }, `Next: ${pr.nextLabel}, ${inr(pr.dueNow)}${pr.due_on ? ` by ${pr.due_on}` : ''}`),
-        btn('Open', () => projectForm(m, p)));
-    }));
+// ===== Projects and Clients (Admin v2 Addendum 2): their own tabs. Payments and fees stay with Money. =====
+type ProjFilter = 'active' | 'finished' | 'all';
+let projFilter: ProjFilter = 'active', projSearch = '', clientSearch = '', newProjectFor = '';
+const finished = (p: Row) => isDone(p.status) || isClosed(p.status);
+const teamNames = (m: Money, id: string) => m.team.filter((t) => t.project_id === id)
+  .map((t) => `${t.name}${t.is_lead ? ' (lead)' : ''}${t.former ? ' (Former employee)' : ''}`).join(', ');
+const paidFor = (m: Money, id: string) => (can('finance', 'view') ? net(m.payments.filter((x) => x.project_id === id)) : null);
+const clientName = (m: Money, id: string) => { const c = m.customers.find((x) => x.id === id); return c ? (c.business ? `${c.name} (${c.business})` : c.name) : ''; };
+const notVisible = (what: string, back: string) => show(h('p', { class: 'empty' }, `This ${what} isn’t there, or it isn’t visible to you.`), h('a', { class: 'link', href: back }, '← Back'));
+const scopeNote = (area: string, text: string) => me.role === 'employee' && me.scopes?.[area] === 'mine' && h('p', { class: 'muted' }, text);
+
+// One project in a list: stage, client, team, money (only for people who see Money) and the next or overdue date.
+function projectRow(m: Money, p: Row) {
+  const st = stageOf(p.status);
+  const paid = paidFor(m, p.id);
+  const due = deadlines(p, today(), paid);
+  const late = due.find((d) => d.overdue);
+  const next = due.find((d) => d.on >= today());
+  return h('li', null, h('a', { class: 'item proj-row', href: `#projects/${p.id}` },
+    h('span', { class: 'proj-main' }, h('strong', null, p.title), h('span', { class: 'muted' }, clientName(m, p.customer_id))),
+    h('span', { class: 'proj-stage' }, st.step ? h('progress', { max: st.of, value: st.step, 'aria-label': `Stage ${st.step} of ${st.of}` }) : null,
+      h('span', { class: 'tag' }, statusLabel(p.status))),
+    h('span', { class: 'muted' }, teamNames(m, p.id) || 'No team yet'),
+    paid != null && h('span', null, p.agreed_price != null ? `${inr(paid)} of ${inr(p.agreed_price)}` : 'Price not agreed'),
+    late ? h('span', { class: 'urgent' }, `Overdue: ${late.label}, ${late.on}`) : next ? h('span', null, `${next.label}: ${next.on}`) : null));
 }
 
+async function projectsPanel(sub?: string) {
+  const m = await loadMoney();
+  if (!m) return;
+  if (sub === 'new') return projectForm(m);
+  if (sub) { const p = m.projects.find((x) => x.id === sub); return p ? projectForm(m, p) : notVisible('project', '#projects'); }
+  const list = h('ul', { class: 'list' });
+  const draw = () => {
+    const rows = m.projects.filter((p) => (projFilter === 'all' || (projFilter === 'finished') === finished(p))
+      && matchesSearch({ ...m.customers.find((c) => c.id === p.customer_id), title: p.title }, projSearch));
+    fill(list, rows.length ? rows.map((p) => projectRow(m, p))
+      : h('li', { class: 'empty' }, m.projects.length ? 'No projects match.' : 'No projects yet. Start one from a lead, or with New project.'));
+  };
+  const filters: [ProjFilter, string][] = [['active', 'Active'], ['finished', 'Finished or cancelled'], ['all', 'All']];
+  const nav = h('nav', { class: 'chips', 'aria-label': 'Which projects' }, filters.map(([k, label]) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': String(projFilter === k),
+    onclick: (e: Event) => { projFilter = k; nav.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); draw(); },
+  }, label)));
+  show(h('div', { class: 'row' }, h('h2', null, 'Projects'), can('projects', 'add') && h('a', { class: 'btn', href: '#projects/new', onclick: () => { newProjectFor = ''; } }, 'New project')),
+    nav,
+    h('input', { type: 'search', class: 'search', placeholder: 'Search by project, client, email or phone', 'aria-label': 'Search projects', value: projSearch,
+      oninput: (e: Event) => { projSearch = (e.target as HTMLInputElement).value; draw(); } }),
+    scopeNote('projects', 'Showing the projects you’re on the team of.'),
+    list);
+  draw();
+}
+
+// Progress, deadlines and team at the top of a project page.
+function projectSummary(m: Money, p: Row) {
+  const st = stageOf(p.status);
+  const due = deadlines(p, today(), paidFor(m, p.id));
+  return h('section', { class: 'item' },
+    h('div', { class: 'row' }, h('h2', null, p.title), h('span', { class: 'tag' }, statusLabel(p.status))),
+    h('p', null, 'Client: ', can('clients', 'view') ? h('a', { class: 'link', href: `#clients/${p.customer_id}` }, clientName(m, p.customer_id)) : clientName(m, p.customer_id)),
+    st.step ? h('ol', { class: 'stages', 'aria-label': 'Progress' }, STATUS_CHOICES.filter(([v]) => v !== 'refund_requested').map(([, label], i) =>
+      h('li', { class: i + 1 < st.step ? 'done' : i + 1 === st.step ? 'now' : null, 'aria-current': i + 1 === st.step ? 'step' : null }, label)))
+      : h('p', null, h('strong', null, statusLabel(p.status)), ': this project has left the normal stages.'),
+    h('h3', null, 'Deadlines'),
+    due.length ? h('ul', { class: 'plain' }, due.map((d) => h('li', null, `${d.label}: ${d.on}`, d.overdue && [' ', h('span', { class: 'urgent' }, 'Overdue')])))
+      : h('p', { class: 'muted' }, 'No dates yet. Add a target delivery date below.'),
+    h('h3', null, 'Team'),
+    h('p', null, teamNames(m, p.id) || 'No one assigned yet.'));
+}
+
+async function clientsPanel(sub?: string) {
+  const m = await loadMoney();
+  if (!m) return;
+  if (sub === 'new') return show(h('a', { class: 'link', href: '#clients' }, '← All clients'), clientForm(m));
+  if (sub) { const c = m.customers.find((x) => x.id === sub); return c ? clientPage(m, c) : notVisible('client', '#clients'); }
+  const row = (c: Row) => {
+    const l = m.labels.find((x) => x.id === c.id) ?? {};
+    const ps = m.projects.filter((p) => p.customer_id === c.id);
+    return h('li', null, h('a', { class: 'item proj-row', href: `#clients/${c.id}` },
+      h('span', { class: 'proj-main' }, h('strong', null, c.name), c.business && h('span', { class: 'muted' }, c.business)),
+      h('span', { class: 'enq-tags' }, l.verified && h('span', { class: 'tag' }, 'Verified email'), l.late_flag && h('span', { class: 'urgent' }, 'Late payer'),
+        l.good_history && h('span', { class: 'tag' }, 'Good payment history')),
+      h('span', { class: 'muted' }, `${ps.length} project(s), ${ps.filter((p) => !finished(p)).length} active`)));
+  };
+  const list = h('ul', { class: 'list' });
+  const draw = () => {
+    const rows = m.customers.filter((c) => matchesSearch(c, clientSearch));
+    fill(list, rows.length ? rows.map(row)
+      : h('li', { class: 'empty' }, m.customers.length ? 'No clients match.' : 'No clients yet. A client is added when a project starts from a lead, or with New client.'));
+  };
+  show(h('div', { class: 'row' }, h('h2', null, 'Clients'), can('clients', 'add') && h('a', { class: 'btn', href: '#clients/new' }, 'New client')),
+    h('input', { type: 'search', class: 'search', placeholder: 'Search by name, business, email or phone', 'aria-label': 'Search clients', value: clientSearch,
+      oninput: (e: Event) => { clientSearch = (e.target as HTMLInputElement).value; draw(); } }),
+    scopeNote('clients', 'Showing the clients of projects you’re on the team of.'),
+    list,
+    can('finance', 'view') && h('p', { class: 'muted' }, 'Labels are internal. Late payer: 3 missed due dates in 6 months. Good payment history: has paid, and never missed a due date.'));
+  draw();
+}
+
+function clientPage(m: Money, c: Row) {
+  const ps = m.projects.filter((p) => p.customer_id === c.id);
+  const pays = m.payments.filter((x) => ps.some((p) => p.id === x.project_id));
+  const title = (id: string) => ps.find((p) => p.id === id)?.title ?? '';
+  show(h('a', { class: 'link', href: '#clients' }, '← All clients'),
+    h('div', { class: 'row' }, h('h2', null, c.name), c.business && h('span', { class: 'tag' }, c.business)),
+    h('div', { class: 'row' }, h('h3', null, 'Projects'),
+      can('projects', 'add') && h('a', { class: 'btn btn--quiet', href: '#projects/new', onclick: () => { newProjectFor = c.id; } }, 'New project for this client')),
+    h('ul', { class: 'list' }, ps.length ? ps.map((p) => projectRow(m, p)) : h('li', { class: 'empty' }, 'No projects yet.')),
+    can('finance', 'view') && [h('h3', null, 'Payments'),
+      h('p', null, `Received ${inr(net(pays))} across ${ps.length} project(s), after refunds.`),
+      table(['Date', 'Project', 'Type', 'Method', 'Reference', 'Amount'], pays.map((x) => [x.paid_on, title(x.project_id), cap(x.kind), cap(x.method), x.reference ?? '', inr(x.amount)])),
+      can('finance', 'add') && ps.length > 0 && paymentForm(ps, () => clientsPanel(c.id))],
+    clientForm(m, c));
+}
+
+function clientForm(m: Money, c: Row = {}) {
+  const ro = !can('clients', c.id ? 'edit' : 'add');
+  return onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h3', null, c.id ? 'Client details' : 'New client'),
+    h('fieldset', { disabled: ro },
+      input({ name: 'name', label: 'Name', required: true, max: 120 }, c.name, {}),
+      input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
+      input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
+      input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {}),
+      c.id && can('finance', 'edit') && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'late_flag', checked: c.late_flag }),
+        'Late payer (internal label; set automatically, can be changed by hand and is logged in History)')),
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
+      c.id && can('clients', 'delete') && btn('Delete', async () => {
+        if (confirm('Delete this client? Only possible while they have no projects or subscriptions.') && (await save(sb.from('customers').delete().eq('id', c.id).select()))) location.hash = '#clients';
+      }))),
+  async (f) => {
+    const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
+    if (c.id && can('finance', 'edit')) out.late_flag = 'late_flag' in f;
+    const saved = await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select());
+    if (!saved) return;
+    if (c.id) clientsPanel(c.id); else location.hash = `#clients/${saved[0].id}`;
+  });
+}
+
+// Record a customer payment or refund: on a project page (one project) or a client page (choose the project).
+function paymentForm(projects: Row[], done: () => unknown) {
+  return onSubmit(h('form', { class: 'form', novalidate: true },
+    h('h4', null, 'Record a payment or refund'),
+    h('fieldset', null,
+      projects.length > 1 && h('div', { class: 'field' }, h('label', { for: 'f-pay-proj' }, 'Project'),
+        opts([['', 'Choose…'], ...projects.map((p) => [p.id, p.title] as [string, string])], '', { id: 'f-pay-proj', name: 'project_id', required: true })),
+      h('div', { class: 'field' }, h('label', { for: 'f-kind' }, 'Type'), opts([['payment', 'Payment received'], ['refund', 'Refund paid out']], 'payment', { id: 'f-kind', name: 'kind' })),
+      input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
+      h('div', { class: 'field' }, h('label', { for: 'f-method' }, 'Method'), opts([['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['payment_link', 'Payment link'], ['gateway', 'Payment gateway (not set up yet)']], 'upi', { id: 'f-method', name: 'method' })),
+      input({ name: 'paid_on', label: 'Date', type: 'date', required: true }, today(), {}),
+      input({ name: 'reference', label: 'Reference (UTR or transaction id)', max: 120 }, '', {}),
+      input({ name: 'note', label: 'Note', max: 500 }, '', {})),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Record'))), async (f) => {
+    const amount = toPaise(f.amount);
+    if (!amount) return msg('Enter the amount in rupees, like 4000 or 4,000.50.');
+    const row = { project_id: f.project_id ?? projects[0].id, kind: f.kind, amount, method: f.method, paid_on: f.paid_on, reference: f.reference.trim() || null, note: f.note.trim() || null };
+    if (await save(sb.from('payments').insert(row).select())) done();
+  });
+}
 
 function projectForm(m: Money, p: Row = {}) {
-  const ro = !can('finance', p.id ? 'edit' : 'add');
+  const ro = !can('projects', p.id ? 'edit' : 'add');
+  const moneyOk = can('finance', 'view');
   const terms: Terms = p.terms ?? TRIAL_TERMS;
   const note = status();
   const date = (name: string, label: string) => input({ name, label, type: 'date' }, p[name], {});
   const num = (name: string, label: string, v: unknown, help?: string) => input({ name, label, type: 'number', help }, v, {});
   const form = onSubmit(h('form', { class: 'form', novalidate: true },
-    h('h3', null, p.id ? p.title : 'New project'),
+    h('h3', null, p.id ? 'Details' : 'New project'),
     h('fieldset', { disabled: ro },
       h('div', { class: 'field' }, h('label', { for: 'f-cust' }, 'Customer'),
-        opts([['', 'Choose…'], ...m.customers.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], p.customer_id ?? '', { id: 'f-cust', name: 'customer_id', required: true }),
-        !m.customers.length && h('span', { class: 'help' }, 'Add the customer first under Customers.')),
+        opts([['', 'Choose…'], ...m.customers.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], p.customer_id ?? newProjectFor, { id: 'f-cust', name: 'customer_id', required: true }),
+        !m.customers.length && h('span', { class: 'help' }, 'Add the client first under Clients.')),
       input({ name: 'title', label: 'Project title', required: true, max: 160 }, p.title, {}),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Services and products'),
         h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
           h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (p.offering_ids ?? []).includes(o.id) }), o.name)))),
-      p.quoted_price != null
+      // Prices and terms are money: people without Money access neither see nor overwrite them.
+      !moneyOk ? null : p.quoted_price != null
         ? [input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, rupees(p.quoted_price), {}),
           input({ name: 'discount', label: 'Discount %', type: 'number' }, p.discount_pct ?? 0, {}),
           h('p', { class: 'help field--full' }, `Final amount ${inr(p.agreed_price)}: the quoted amount less the discount. The 20/30/50 stages use it.`)]
         : input({ name: 'price', label: 'Agreed price (₹)', help: 'Agreed privately with the client. Leave empty until agreed.' }, rupees(p.agreed_price), {}),
       h('div', { class: 'field' }, h('label', { for: 'f-status' }, 'Status'), opts(STATUS_CHOICES.some(([v]) => v === p.status) || !p.status ? STATUS_CHOICES : [...STATUS_CHOICES, [p.status, statusLabel(p.status)]], p.status ?? 'proposal', { id: 'f-status', name: 'status' }),
         h('span', { class: 'help' }, 'Saving a status fills in its date below if it is empty. “Delivered” starts the trial.')),
-      date('started_on', 'Approved to start'), date('design_approved_on', 'Design approved'), date('delivered_on', 'Delivered'),
+      date('started_on', 'Approved to start'), date('target_on', 'Target delivery date'), date('design_approved_on', 'Design approved'), date('delivered_on', 'Delivered'),
       date('completed_on', 'Completed'), date('rejected_on', 'Rejected on'),
       num('support_months', 'Support (months)', p.support_months), num('revision_limit', 'Revisions included', p.revision_limit), num('revisions_used', 'Revisions used', p.revisions_used ?? 0),
       input({ name: 'notes', label: 'Notes (decisions agreed on WhatsApp, etc.)', type: 'textarea', max: 4000 }, p.notes, {})),
-    h('fieldset', { disabled: ro || !founderish() },
+    moneyOk && h('fieldset', { disabled: ro || !founderish() },
       h('legend', null, 'Accepted payment terms'),
       h('p', { class: 'help field--full' }, p.id ? 'Copied when the project was created; changing a service’s default never changes this.' : 'Filled from the chosen service’s default when saved.'),
       h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: terms.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
       num('trialDays', 'Trial days', terms.trialDays ?? 14), num('advancePct', 'Advance % (when no trial)', terms.advancePct ?? ''), num('balanceDays', 'Days to pay the balance', terms.balanceDays ?? 5),
       !founderish() && h('p', { class: 'help field--full' }, 'Only the founders change payment terms.')),
     note,
-    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money),
-      p.id && can('finance', 'delete') && btn('Delete', async () => {
-        if (confirm('Delete this project? Only possible while it has no payments or team.') && (await save(sb.from('projects').delete().eq('id', p.id).select()))) money();
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
+      p.id && can('projects', 'delete') && btn('Delete', async () => {
+        if (confirm('Delete this project? Only possible while it has no payments or team.') && (await save(sb.from('projects').delete().eq('id', p.id).select()))) location.hash = '#projects';
       })),
   ), async (f, el) => {
     const offering_ids = new FormData(el).getAll('offering').map(String);
     // Projects set up from an enquiry keep quote and discount; the final amount follows from them (FR-303).
-    const quoted = p.quoted_price != null ? toPaise(f.quoted) : null;
+    const quoted = moneyOk && p.quoted_price != null ? toPaise(f.quoted) : null;
     const discount = Number(f.discount || 0);
-    if (p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
+    if (moneyOk && p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
     const price = quoted != null ? finalAmount(quoted, discount) : f.price?.trim() ? toPaise(f.price) : null;
     if (quoted == null && f.price?.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
     const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
     const out: Row = {
-      customer_id: f.customer_id, title: f.title.trim(), offering_ids, agreed_price: price, status: f.status,
+      customer_id: f.customer_id, title: f.title.trim(), offering_ids, ...(moneyOk ? { agreed_price: price } : {}), status: f.status,
       ...(quoted != null ? { quoted_price: quoted, discount_pct: discount } : {}),
-      started_on: f.started_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
+      started_on: f.started_on || null, target_on: f.target_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
       completed_on: f.completed_on || null, rejected_on: f.rejected_on || null,
       support_months: n('support_months'), revision_limit: n('revision_limit'), revisions_used: n('revisions_used') ?? 0, notes: f.notes.trim() || null,
     };
-    if (founderish() && p.id) {
+    if (founderish() && moneyOk && p.id) {
       out.terms = { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct') } : {}) };
       if (!out.terms.trial && out.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
     }
     if (!p.id) out.terms = termsOf(offering_ids, m);
     const saved = await save(p.id ? upd('projects', p.id, out) : sb.from('projects').insert(out).select());
-    if (saved) { const fresh = await loadMoney(); if (fresh) projectForm(fresh, saved[0]); }
+    if (!saved) return;
+    if (!p.id) window.history.replaceState(null, '', `#projects/${saved[0].id}`);
+    const fresh = await loadMoney();
+    if (fresh) projectForm(fresh, saved[0]);
   });
-  show(form, p.id && projectMoney(m, p));
+  show(h('a', { class: 'link', href: '#projects' }, '← All projects'), p.id && projectSummary(m, p), form, p.id && can('finance', 'view') && projectMoney(m, p));
 }
 
 // The money side of one project: schedule, trial, refunds, support, payments and the team.
@@ -1238,23 +1329,9 @@ function projectMoney(m: Money, p: Row) {
   const pr = p.agreed_price != null ? progress(p.agreed_price, t, paid, p) : null;
   const refreshTo = async () => { const fresh = await loadMoney(); if (fresh) projectForm(fresh, m.projects.find((x) => x.id === p.id) ?? p); };
 
-  const payForm = add && onSubmit(h('form', { class: 'form', novalidate: true },
-    h('h4', null, 'Record a payment or refund'),
-    h('fieldset', null,
-      h('div', { class: 'field' }, h('label', { for: 'f-kind' }, 'Type'), opts([['payment', 'Payment received'], ['refund', 'Refund paid out']], 'payment', { id: 'f-kind', name: 'kind' })),
-      input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
-      h('div', { class: 'field' }, h('label', { for: 'f-method' }, 'Method'), opts([['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['payment_link', 'Payment link'], ['gateway', 'Payment gateway (not set up yet)']], 'upi', { id: 'f-method', name: 'method' })),
-      input({ name: 'paid_on', label: 'Date', type: 'date', required: true }, today(), {}),
-      input({ name: 'reference', label: 'Reference (UTR or transaction id)', max: 120 }, '', {}),
-      input({ name: 'note', label: 'Note', max: 500 }, '', {})),
-    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Record'))), async (f) => {
-    const amount = toPaise(f.amount);
-    if (!amount) return msg('Enter the amount in rupees, like 4000 or 4,000.50.');
-    const row = { project_id: p.id, kind: f.kind, amount, method: f.method, paid_on: f.paid_on, reference: f.reference.trim() || null, note: f.note.trim() || null };
-    if (await save(sb.from('payments').insert(row).select())) refreshTo();
-  });
+  const payForm = add && paymentForm([p], refreshTo);
 
-  const staffOpts = Object.entries(m.staff) as [string, string][];
+  const staffOpts = m.pick;
   const assignForm = add && onSubmit(h('form', { class: 'row', novalidate: true },
     opts([['', 'Add a team member…'], ...staffOpts], '', { name: 'staff_id', 'aria-label': 'Team member', class: 'inline', required: true }),
     h('input', { name: 'fee', 'aria-label': 'Agreed fee (₹)', placeholder: 'Agreed fee (₹)', required: true, class: 'inline-input' }),
@@ -1313,32 +1390,6 @@ function empPayForm(m: Money, projectId: string | null, people: [string, string]
   });
 }
 
-function customerList(m: Money) {
-  const form = (c: Row = {}) => show(onSubmit(h('form', { class: 'form', novalidate: true },
-    h('h3', null, c.id ? c.name : 'New customer'),
-    h('fieldset', { disabled: !can('finance', c.id ? 'edit' : 'add') },
-      input({ name: 'name', label: 'Name', required: true, max: 120 }, c.name, {}),
-      input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
-      input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
-      input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
-      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {}),
-      c.id && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'late_flag', checked: c.late_flag }),
-        'Late payer (internal label; set automatically, can be changed by hand and is logged in History)')),
-    h('div', { class: 'row' }, can('finance', c.id ? 'edit' : 'add') && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', money))),
-  async (f) => {
-    const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
-    if (c.id) out.late_flag = 'late_flag' in f;
-    if (await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select())) money();
-  }));
-  return h('section', { class: 'stack' },
-    h('div', { class: 'row' }, h('h3', null, 'Customers'), can('finance', 'add') && btn('New customer', () => form(), false)),
-    empty(m.customers, 'No customers yet.'),
-    m.customers.map((c) => { const l = m.labels.find((x) => x.id === c.id) ?? {}; return h('div', { class: 'item row' }, h('strong', null, c.name), c.business && h('span', null, c.business),
-      l.verified && h('span', { class: 'tag' }, 'Verified email'), l.late_flag && h('span', { class: 'urgent' }, 'Late payer'), l.good_history && h('span', { class: 'tag' }, 'Good payment history'),
-      h('span', { class: 'muted' }, `${m.projects.filter((p) => p.customer_id === c.id).length} project(s), ${m.subs.filter((s) => s.customer_id === c.id).length} subscription(s)`), btn('Open', () => form(c))); }),
-    h('p', { class: 'muted' }, 'Labels are internal. Late payer: 3 missed due dates in 6 months. Good payment history: has paid, and never missed a due date.'));
-}
-
 // All customer payments, plus statement import with the duplicate check (REQUIREMENTS §19, DECISIONS D36).
 function paymentList(m: Money) {
   const title = (id: string) => m.projects.find((p) => p.id === id)?.title ?? '';
@@ -1372,7 +1423,7 @@ function teamPay(m: Money) {
   const title = (id: string | null) => (id ? m.projects.find((p) => p.id === id)?.title ?? '' : 'Monthly pay');
   return h('section', { class: 'stack' }, h('h3', null, 'Team pay'),
     table(['Date', 'Employee', 'Project', 'Amount', 'Note'], m.empPay.map((x) => [x.paid_on, m.staff[x.staff_id] ?? '', title(x.project_id), inr(x.amount), x.note ?? ''])),
-    can('finance', 'add') && empPayForm(m, null, Object.entries(m.staff) as [string, string][], money));
+    can('finance', 'add') && empPayForm(m, null, m.people.filter((x) => !x.deleted_at).map((x) => [x.user_id, x.name] as [string, string]), money));
 }
 
 function expenseList(m: Money) {
@@ -1477,7 +1528,7 @@ function subscriptionForm(m: Money, s: Row = {}) {
     h('fieldset', { disabled: ro },
       h('div', { class: 'field' }, h('label', { for: 'f-scust' }, 'Customer'),
         opts([['', 'Choose…'], ...m.customers.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], s.customer_id ?? '', { id: 'f-scust', name: 'customer_id', required: true, disabled: Boolean(s.id) }),
-        !m.customers.length && h('span', { class: 'help' }, 'Add the customer first under Customers.')),
+        !m.customers.length && h('span', { class: 'help' }, 'Add the client first under Clients.')),
       input({ name: 'title', label: 'Plan name', required: true, max: 160, help: 'Shown to the customer in emails, for example “Website maintenance”.' }, s.title, {}),
       h('div', { class: 'field' }, h('label', { for: 'f-soff' }, 'Service (optional)'),
         opts([['', 'None'], ...m.offerings.map((o) => [o.id, o.name] as [string, string])], s.offering_id ?? '', { id: 'f-soff', name: 'offering_id' })),
@@ -1653,7 +1704,7 @@ async function reportsPanel() {
     h('div', { class: 'stats' },
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Waiting to send'), h('strong', null, String(r[1].count ?? 0))),
       h('div', { class: 'stat stat--static' }, h('span', { class: 'muted' }, 'Sent today (limit 80)'), h('strong', null, String(r[2].count ?? 0)))),
-    h('p', { class: 'muted' }, 'Emails go out every 15 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
+    h('p', { class: 'muted' }, 'Emails go out every 30 minutes. The daily report is written at 9:30 PM India time for the founders and for employees whose report is switched on (under Employees).'),
     h('h3', null, 'Recent emails'),
     table(['Queued', 'Type', 'To', 'Subject', 'Status'], (r[3].data ?? []).map((m: Row) => [when(m.created_at), KIND[m.kind] ?? m.kind, m.to_email, m.subject,
       m.status === 'failed' ? h('div', { class: 'row' }, h('span', { class: 'urgent' }, 'Failed'),
@@ -1688,24 +1739,101 @@ async function privacyPanel() {
 }
 
 // ===== Employees =====
-function grid(perms: string[]) {
+const SCOPED = ['projects', 'clients'];
+function grid(perms: string[], scopes: Row = {}) {
   return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
     h('caption', { class: 'sr-only' }, 'Access permissions'),
-    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))))),
+    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))), h('th', { scope: 'col' }, 'Whose'))),
     h('tbody', null, AREAS.map(([area, label, acts]) => h('tr', null, h('th', { scope: 'row' }, label),
       ACTIONS.map((a) => h('td', null, acts.includes(a) && h('input', {
         type: 'checkbox', name: 'perm', value: `${area}:${a}`, checked: perms.includes(`${area}:${a}`), 'aria-label': `${label}: ${a}`,
-      }))))))));
+      }))),
+      h('td', null, SCOPED.includes(area) && opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all',
+        { name: `scope_${area}`, 'aria-label': `${label}: whose records` })))))));
 }
 
-async function employees() {
+// The list: current people first, then former employees (deleted logins whose past work stays).
+async function employees(sub?: string) {
+  if (sub === 'new') return person();
+  if (sub) return profile(sub);
   const { data, error } = await sb.from('staff').select('*').order('created_at');
   if (error) return msg(why(error.message));
-  const manage = can('employees', 'manage');
-  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), manage && btn('Add an employee', () => person(), false)),
-    data.map((p: Row) => h('div', { class: 'item row' }, h('strong', null, p.name), h('span', { class: 'tag' }, ROLE[p.role]),
-      !p.active && h('span', { class: 'tag' }, 'Deactivated'),
-      p.role === 'employee' && p.user_id !== me.user_id && btn(manage ? 'Edit' : 'View', () => person(p)))));
+  const row = (p: Row) => h('li', null, h('a', { class: 'item proj-row', href: `#employees/${p.user_id}` },
+    h('span', { class: 'proj-main' }, h('strong', null, p.name)),
+    h('span', { class: 'enq-tags' }, h('span', { class: 'tag' }, ROLE[p.role]),
+      p.deleted_at ? h('span', { class: 'tag' }, 'Former employee') : !p.active && h('span', { class: 'tag' }, 'Deactivated'))));
+  const current = data.filter((p: Row) => !p.deleted_at), former = data.filter((p: Row) => p.deleted_at);
+  show(h('div', { class: 'row' }, h('h2', null, 'Employees'), can('employees', 'manage') && h('a', { class: 'btn', href: '#employees/new' }, 'Add an employee')),
+    h('p', { class: 'muted' }, 'Open someone to see their projects, on-time record, contributions and History.'),
+    h('ul', { class: 'list' }, current.map(row)),
+    former.length > 0 && h('details', { class: 'earlier' }, h('summary', null, `Former employees (${former.length})`), h('ul', { class: 'list' }, former.map(row))));
+}
+
+const REPORT: Row = { off: 'Off', limited: 'Limited', complete: 'Complete (includes company money)' };
+// What someone may do, in words: "Leads: view, add · Projects: view (only assigned)".
+const accessText = (p: Row) => (p.role !== 'employee' ? `Everything (${ROLE[p.role]})`
+  : AREAS.map(([area, label, acts]) => {
+    const held = acts.filter((a) => (p.perms ?? []).includes(`${area}:${a}`));
+    return held.length ? `${label}: ${held.join(', ')}${SCOPED.includes(area) && p.scopes?.[area] === 'mine' ? ' (only assigned)' : ''}` : '';
+  }).filter(Boolean).join(' · ') || 'No access yet');
+
+// One person's page, from real records only (employee_profile in migration 0014).
+async function profile(id: string) {
+  const back = h('a', { class: 'link', href: '#employees' }, '← All employees');
+  const { data: p, error } = await sb.rpc('employee_profile', { p_user: id });
+  if (error) return error.message.includes('not_found') ? show(back, h('p', { class: 'empty' }, 'This person isn’t there.')) : msg(why(error.message));
+  const former = !!p.deleted_at;
+  const editable = can('employees', 'manage') && p.role === 'employee' && p.user_id !== me.user_id && !former;
+  const ot = p.on_time ?? { delivered: 0, on_time: 0 };
+  const contrib = Object.entries(p.contributions ?? {}) as [string, number][];
+  const contribLabel = (k: string) => {
+    if (k === 'calls_logged') return 'Calls logged on leads';
+    const [entity, action] = k.split(':');
+    return `${VERB[action] ?? cap(action)} ${ENTITY[entity] ?? entity}`;
+  };
+  const setActive = async (active: boolean) => {
+    if (!active && !confirm(`Deactivate ${p.name}? They lose access at once and can’t sign in until you activate them again.`)) return;
+    if (await save(upd('staff', p.user_id, { active }, 'user_id'))) profile(id);
+  };
+  const remove = async () => {
+    if (!confirm(`Delete ${p.name}? Their login is removed and can’t be restored. Their past work stays, labelled “Former employee”.`)) return;
+    const res = await fetch('/api/admin/staff', {
+      method: 'DELETE', headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` }, body: JSON.stringify({ user_id: p.user_id }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return msg(out.error ?? why());
+    location.hash = '#employees';
+  };
+  show(back,
+    h('div', { class: 'row' }, h('h2', null, p.name), h('span', { class: 'tag' }, ROLE[p.role]),
+      former ? h('span', { class: 'tag' }, 'Former employee') : !p.active && h('span', { class: 'tag' }, 'Deactivated')),
+    h('section', { class: 'item' },
+      dl([['Email', former ? '' : p.email], ['Joined', p.joined?.slice(0, 10)], ['Last signed in', when(p.last_sign_in) || (former ? '' : 'Not yet')],
+        ['Left', former ? when(p.deleted_at) : ''], ['Daily report', p.role === 'employee' ? REPORT[p.report ?? 'off'] : ''], ['Access', former ? 'None (login deleted)' : accessText(p)]]),
+      editable && h('div', { class: 'row' },
+        btn('Edit details and permissions', () => person(p), false),
+        p.active ? btn('Deactivate', () => setActive(false)) : btn('Activate', () => setActive(true)))),
+    h('h3', null, 'Projects'),
+    p.projects.length ? table(['Project', 'Role', 'Status', 'Started', 'Target', 'Delivered', ...(can('finance', 'view') ? ['Fee'] : [])],
+      p.projects.map((x: Row) => [can('projects', 'view') ? h('a', { class: 'link', href: `#projects/${x.id}` }, x.title) : x.title, x.is_lead ? 'Lead' : 'Team',
+        statusLabel(x.status), x.started_on ?? '', x.target_on ?? '', x.delivered_on ?? '', ...(can('finance', 'view') ? [x.fee != null ? inr(x.fee) : ''] : [])]))
+      : h('p', { class: 'muted' }, 'Not on any project yet.'),
+    h('h3', null, 'On time'),
+    ot.delivered ? h('p', null, h('strong', null, `${Math.round((ot.on_time / ot.delivered) * 100)}%`),
+      ` delivered on or before the target date (${ot.on_time} of ${ot.delivered} delivered project(s) that had a target date).`)
+      : h('p', { class: 'muted' }, 'Not enough data yet: none of their projects has both a target date and a delivery date.'),
+    h('h3', null, 'Contributions'),
+    contrib.length ? table(['What', 'How many'], contrib.sort((a, b) => b[1] - a[1]).map(([k, n]) => [contribLabel(k), String(n)]))
+      : h('p', { class: 'muted' }, 'No recorded changes yet.'),
+    h('p', { class: 'muted' }, 'Counted from History: every change they saved, plus calls they logged on leads.'),
+    p.history && [h('h3', null, 'History'),
+      p.history.length ? h('ul', { class: 'notes' }, p.history.map((a: Row) => h('li', null,
+        h('strong', null, `${VERB[a.action] ?? cap(a.action)} ${ENTITY[a.entity] ?? a.entity}`), a.title ? ` · ${a.title}` : '', h('span', { class: 'muted' }, ` · ${when(a.at)}`))))
+        : h('p', { class: 'muted' }, 'Nothing recorded yet.'),
+      p.history.length === 50 && h('p', { class: 'muted' }, 'The latest 50 changes. The History tab has everything.')],
+    editable && h('details', { class: 'danger-zone' }, h('summary', null, 'Delete this employee'),
+      h('p', null, 'Their login is removed and can’t be restored. Their projects, pay, notes and History stay, labelled “Former employee”. To pause their access instead, use Deactivate.'),
+      h('button', { class: 'btn btn--danger', type: 'button', onclick: remove }, 'Delete employee')));
 }
 
 function person(p?: Row) {
@@ -1716,27 +1844,29 @@ function person(p?: Row) {
       input({ name: 'name', label: 'Name', required: true, max: 120 }, p?.name, {}),
       !p && input({ name: 'email', label: 'Email', type: 'email', required: true }, '', {}),
       !p && input({ name: 'password', label: 'Temporary password', type: 'password', required: true, help: 'At least 8 characters. Share it privately; they can change it after signing in.' }, '', {}),
-      p && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'active', checked: p.active }), 'Active (can sign in)'),
       p && h('div', { class: 'field field--full' }, h('label', { for: 'f-report' }, 'Daily report email'),
         opts([['off', 'Off'], ['limited', 'Limited: their assigned projects and permitted areas, no money'], ['complete', 'Complete: the founders’ report, including all company money']],
           p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
         h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
-        h('span', { class: 'help' }, 'Employees never publish, whatever is ticked here.'), grid(p?.perms ?? ['reviews:view', 'reviews:approve']))),
-    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', route)),
+        h('span', { class: 'help' }, 'Changes apply at once. “Only assigned to them” limits Projects and Clients to the projects they’re on. Employees never publish, whatever is ticked here.'),
+        grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
+    h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
+      h('a', { class: 'btn btn--quiet', href: p ? `#employees/${p.user_id}` : '#employees', onclick: () => p && profile(p.user_id) }, 'Back')),
   ), async (f, form) => {
     const perms = new FormData(form).getAll('perm');
-    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && route();
+    const scopes = Object.fromEntries(SCOPED.map((a) => [a, f[`scope_${a}`] === 'mine' ? 'mine' : 'all']));
+    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), perms, scopes, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && profile(p.user_id);
     if (f.password.length < 8) return msg('The temporary password needs at least 8 characters.');
     // Creating a login needs the service key, so this one step runs on the server (src/pages/api/admin/staff.ts).
     const res = await fetch('/api/admin/staff', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${await token()}` },
-      body: JSON.stringify({ name: f.name.trim(), email: f.email.trim(), password: f.password, perms }),
+      body: JSON.stringify({ name: f.name.trim(), email: f.email.trim(), password: f.password, perms, scopes }),
     });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) return msg(out.error ?? why());
-    route();
+    location.hash = '#employees';
   }));
 }
 
@@ -1749,7 +1879,7 @@ const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.strin
 async function history() {
   const [{ data, error }, who] = await Promise.all([
     sb.from('audit_log').select('*').order('id', { ascending: false }).limit(200),
-    names('staff', 'name', 'user_id'),
+    staffNames(),
   ]);
   if (error) return msg(why(error.message));
   show(h('h2', null, 'History'), h('p', { class: 'muted' }, 'The latest 200 changes, newest first.'), empty(data, 'Nothing recorded yet.'),

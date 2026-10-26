@@ -3,7 +3,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const ids = {
@@ -453,10 +453,11 @@ describe('money (slice 10)', () => {
     expect(own.length).toBeGreaterThan(0);
   });
   it('a finance:view grant lets an employee see company money (REQUIREMENTS §15 exception)', async () => {
-    await db.query(`update staff set perms = perms || '{finance:view}' where user_id = $1`, [ids.employee]);
+    // Since 0014 projects are their own area (D106): company money plus seeing all projects.
+    await db.query(`update staff set perms = perms || '{finance:view,projects:view}' where user_id = $1`, [ids.employee]);
     expect((await as('employee', `select * from projects`)).rows).toHaveLength(2);
     expect(await fails(as('employee', `insert into customers (name) values ('X')`))).toMatch(/row-level security/);
-    await db.query(`update staff set perms = array_remove(perms, 'finance:view') where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = array_remove(array_remove(perms, 'finance:view'), 'projects:view') where user_id = $1`, [ids.employee]);
   });
   it('only founders change a service’s payment policy; existing project terms never change with it', async () => {
     const live = (await db.query(`select id from offerings where slug = 'live-svc'`)).rows[0].id;
@@ -474,7 +475,7 @@ describe('money (slice 10)', () => {
     expect((await as('employee', `select * from offering_policies`)).rows).toHaveLength(1);
   });
   it('an employee with finance rights can’t set or change payment terms', async () => {
-    await db.query(`update staff set perms = perms || '{finance:view,finance:add,finance:edit}' where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{finance:view,finance:add,finance:edit,projects:view,projects:add,projects:edit}' where user_id = $1`, [ids.employee]);
     const r = await as('employee', `insert into projects (customer_id, title, terms) values ($1, 'Sneaky', '{"trial": false, "advancePct": 1}') returning terms`, [C]);
     expect(r.rows[0].terms).toEqual({ trial: true, trialDays: 14, balanceDays: 5 });
     expect(await fails(as('employee', `update projects set terms = '{"trial": false, "advancePct": 1}' where id = $1`, [P]))).toMatch(/only_founders_change_policy/);
@@ -1270,13 +1271,6 @@ describe('leads like a CRM: canvas, call log, adding and importing (Admin v2 add
     expect(await fails(add('founder', many, 'import', 'big.csv', true))).toMatch(/too_many_rows/);
   });
 
-  it('the Google Sheet sync (the server) imports each row once by its key, even after rows move', async () => {
-    const first = await add('service', [{ name: 'Sheet A', phone: '98401 00001', key: 'p:9840100001' }, { name: 'Sheet B', email: 'b@sheet.test', key: 'e:b@sheet.test' }], 'sheet', 'Leads sheet / Sheet1');
-    expect(first.added).toBe(2);
-    const again = await add('service', [{ name: 'Sheet B', email: 'b@sheet.test', key: 'e:b@sheet.test' }, { name: 'Sheet C', phone: '98401 00003', key: 'p:9840100003' }], 'sheet', 'Leads sheet / Sheet1');
-    expect(again).toEqual({ added: 1, rows: [{ row: 1, status: 'already_imported' }, { row: 2, status: 'ok' }] });
-  });
-
   it('notes canvas: one per lead, staff with edit write it under their own name, nobody deletes it', async () => {
     const [{ id }] = (await Q(`select id from enquiries where name = 'Priya' and source = 'import'`)).rows;
     await as('founder', `update lead_canvas set body = 'Met at expo. Wants a booking bot.', updated_by = $2 where enquiry_id = $1`, [id, ids.founder]);
@@ -1301,5 +1295,129 @@ describe('leads like a CRM: canvas, call log, adding and importing (Admin v2 add
     const website = (await Q(`select count(*)::int n from enquiries where source = 'website' and created_at >= (now() at time zone 'Asia/Kolkata')::date::timestamp at time zone 'Asia/Kolkata'`)).rows[0].n;
     const r = (await Q(`select report_data($1) as r`, [today])).rows[0].r;
     expect(r.today.enquiries).toBe(website);
+  });
+});
+
+describe('team permissions, scopes and employees (Admin v2 Addendum 2, migration 0014)', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const perms = (list, scopes = {}) => Q(`update staff set perms = $2, scopes = $3 where user_id = $1`, [ids.employee, list, JSON.stringify(scopes)]);
+  const count = async (who, table) => (await as(who, `select count(*)::int n from ${table}`)).rows[0].n;
+  let mineP, otherP, mineC, otherC;
+  beforeAll(async () => {
+    mineC = (await Q(`insert into customers (name, email) values ('Scope Mine', 'scope.mine@client.test') returning id`)).rows[0].id;
+    otherC = (await Q(`insert into customers (name, email) values ('Scope Other', 'scope.other@client.test') returning id`)).rows[0].id;
+    mineP = (await Q(`insert into projects (customer_id, title) values ($1, 'Scope mine') returning id`, [mineC])).rows[0].id;
+    otherP = (await Q(`insert into projects (customer_id, title) values ($1, 'Scope other') returning id`, [otherC])).rows[0].id;
+    await Q(`insert into assignments (project_id, staff_id, fee) values ($1, $2, 5000)`, [mineP, ids.employee]);
+  });
+  afterAll(() => perms('{reviews:view,reviews:approve}'));
+
+  it('projects: "all" shows every project, "mine" only assigned ones, and removing the permission shows none at once', async () => {
+    const total = (await Q(`select count(*)::int n from projects`)).rows[0].n;
+    await perms('{projects:view}');
+    expect(await count('employee', 'projects')).toBe(total);
+    await perms('{projects:view}', { projects: 'mine' });
+    const mine = (await as('employee', `select id from projects`)).rows.map((r) => r.id);
+    expect(mine).toContain(mineP);
+    expect(mine).not.toContain(otherP);
+    expect(mine.length).toBe((await Q(`select count(distinct project_id)::int n from assignments where staff_id = $1`, [ids.employee])).rows[0].n);
+    await perms('{}');
+    expect(await count('employee', 'projects')).toBe(0);
+  });
+
+  it('editing follows the same rules: no edit permission, or not mine, changes nothing', async () => {
+    await perms('{projects:view,projects:edit}', { projects: 'mine' });
+    expect((await as('employee', `update projects set notes = 'mine ok' where id = $1 returning id`, [mineP])).rows).toHaveLength(1);
+    expect((await as('employee', `update projects set notes = 'not mine' where id = $1 returning id`, [otherP])).rows).toHaveLength(0);
+    await perms('{projects:view}', { projects: 'mine' });   // edit removed
+    expect((await as('employee', `update projects set notes = 'blocked' where id = $1 returning id`, [mineP])).rows).toHaveLength(0);
+    expect((await Q(`select notes from projects where id = $1`, [mineP])).rows[0].notes).toBe('mine ok');
+    expect(await fails(as('employee', `insert into projects (customer_id, title) values ($1, 'No add')`, [mineC]))).toMatch(/row-level security/);
+  });
+
+  it('clients: "mine" means clients of my projects; removing the permission hides all', async () => {
+    await perms('{clients:view}', { clients: 'mine' });
+    const names = (await as('employee', `select name from customers`)).rows.map((r) => r.name);
+    expect(names).toContain('Scope Mine');
+    expect(names).not.toContain('Scope Other');
+    await perms('{clients:view}');
+    expect(await count('employee', 'customers')).toBeGreaterThanOrEqual(2);
+    await perms('{projects:view}');   // projects without clients: no client details
+    expect(await count('employee', 'customers')).toBe(0);
+  });
+
+  it('the project team (without fees) is visible with the project; fees stay Money-only', async () => {
+    await perms('{projects:view}', { projects: 'mine' });
+    const team = (await as('employee', `select project_id, name, is_lead from project_team`)).rows;
+    expect(team).toContainEqual({ project_id: mineP, name: 'E', is_lead: false });
+    expect(team.some((t) => t.project_id === otherP)).toBe(false);
+    expect((await as('employee', `select distinct staff_id from assignments`)).rows).toEqual([{ staff_id: ids.employee }]);   // only their own rows, as before (My work)
+    expect((await as('employee', `select * from project_team`)).fields.map((f) => f.name)).not.toContain('fee');
+  });
+
+  it('leads: removing view hides them, removing edit blocks status changes', async () => {
+    const id = (await as('service', `select submit_enquiry($1, 'ip-s4l') as id`, [enquiry({ flexible_window: '', requirements: 'x', preferred_at: new Date(Date.now() + 48 * 3600e3).toISOString() })])).rows[0].id;
+    await perms('{enquiries:view,enquiries:edit}');
+    expect(await count('employee', 'enquiries')).toBeGreaterThan(0);
+    expect((await as('employee', `update enquiries set status = 'reviewing' where id = $1 returning id`, [id])).rows).toHaveLength(1);
+    await perms('{enquiries:view}');
+    expect((await as('employee', `update enquiries set status = 'contacted' where id = $1 returning id`, [id])).rows).toHaveLength(0);
+    await perms('{}');
+    expect(await count('employee', 'enquiries')).toBe(0);
+  });
+
+  it('Money stays separate: projects:view does not show payments', async () => {
+    await perms('{projects:view}');
+    expect(await count('employee', 'payments')).toBe(0);
+  });
+
+  it('Start project needs the Projects add permission (Money is no longer enough)', async () => {
+    const enq = (await as('service', `select submit_enquiry($1, 'ip-s4a') as id`, [enquiry({ flexible_window: '', requirements: 'x', preferred_at: new Date(Date.now() + 48 * 3600e3).toISOString() })])).rows[0].id;
+    const payload = JSON.stringify({ enquiry_id: enq, match: 'different_person', title: 'S4', quoted_price: 1000, discount_pct: 0 });
+    await perms('{enquiries:view,enquiries:edit,finance:add}');
+    expect(await fails(as('employee', `select convert_enquiry($1)`, [payload]))).toMatch(/not_allowed/);
+    await perms('{enquiries:view,enquiries:edit,projects:add}');
+    expect((await as('employee', `select convert_enquiry($1) as id`, [payload])).rows[0].id).toBeTruthy();
+  });
+
+  it('a deactivated employee can do nothing, at once; reactivating restores access', async () => {
+    await perms('{projects:view}');
+    await Q(`update staff set active = false where user_id = $1`, [ids.employee]);
+    expect(await count('employee', 'projects')).toBe(0);
+    await Q(`update staff set active = true where user_id = $1`, [ids.employee]);
+    expect(await count('employee', 'projects')).toBeGreaterThan(0);
+  });
+
+  it('the employee profile: projects, on-time rate and contributions from real records; History only with permission', async () => {
+    await Q(`update projects set target_on = '2026-10-10', delivered_on = '2026-10-08', status = 'trial' where id = $1`, [mineP]);
+    const p = (await as('founder', `select employee_profile($1) as p`, [ids.employee])).rows[0].p;
+    expect(p).toMatchObject({ name: 'E', role: 'employee', active: true, deleted_at: null, on_time: { delivered: 1, on_time: 1 } });
+    expect(p.projects.map((x) => [x.title, x.fee])).toContainEqual(['Scope mine', 5000]);
+    expect(Array.isArray(p.history)).toBe(true);
+    await perms('{employees:view}');
+    const limited = (await as('employee', `select employee_profile($1) as p`, [ids.founder])).rows[0].p;
+    expect(limited.history).toBeNull();                       // no History permission
+    expect(limited.projects.every((x) => x.fee === null)).toBe(true);   // no Money permission
+    await perms('{}');
+    expect(await fails(as('employee', `select employee_profile($1)`, [ids.founder]))).toMatch(/not_allowed/);
+  });
+
+  it('deleting an employee removes the login but keeps their work as a former employee, for good', async () => {
+    const X = '00000000-0000-0000-0000-0000000000e9';
+    await Q(`insert into auth.users (id, email) values ($1, 'leaver@promote.test')`, [X]);
+    await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'Leaver')`, [X]);
+    await Q(`insert into assignments (project_id, staff_id, fee) values ($1, $2, 100)`, [mineP, X]);
+    await as('founder', `update staff set deleted_at = now() where user_id = $1`, [X]);   // the endpoint does this, then removes the login
+    await Q(`delete from auth.users where id = $1`, [X]);
+    expect((await Q(`select active, deleted_at is not null as gone from staff where user_id = $1`, [X])).rows[0]).toEqual({ active: false, gone: true });
+    expect((await as('founder', `select name, former from project_team where staff_id = $1`, [X])).rows).toEqual([{ name: 'Leaver', former: true }]);
+    expect(await fails(as('founder', `update staff set active = true where user_id = $1`, [X]))).toMatch(/former_employee/);
+    expect((await as('founder', `select employee_profile($1) as p`, [X])).rows[0].p).toMatchObject({ email: null, deleted_at: expect.any(String) });
+  });
+
+  it('founders keep every right whatever the scopes say', async () => {
+    await Q(`update staff set scopes = '{"projects": "mine", "clients": "mine"}' where user_id = $1`, [ids.founder]);
+    expect(await count('founder', 'projects')).toBe((await Q(`select count(*)::int n from projects`)).rows[0].n);
+    await Q(`update staff set scopes = '{}' where user_id = $1`, [ids.founder]);
   });
 });

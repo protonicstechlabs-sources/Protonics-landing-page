@@ -11,7 +11,7 @@ export function nextMeeting(e: Enquiry, meetings: Meeting[], now = Date.now()) {
   return timesOf(e, meetings).filter((t) => Date.parse(t) >= now).sort()[0] ?? null;
 }
 
-// Upcoming: soonest first. No meeting yet (leads added by hand, imported or from the sheet): newest first.
+// Upcoming: soonest first. No meeting yet (leads added by hand or imported): newest first.
 // Earlier: meetings all in the past, the most recent first; old time-window-only website enquiries last.
 export function orderEnquiries<T extends Enquiry>(rows: T[], meetings: Meeting[], now = Date.now()) {
   const listed: Listed<T>[] = rows.map((e) => ({ ...e, next: nextMeeting(e, meetings, now), last: timesOf(e, meetings).sort().at(-1) ?? null }));
