@@ -1624,14 +1624,21 @@ async function privacyPanel() {
 }
 
 // ===== Employees =====
-function grid(perms: string[]) {
+// Projects and Clients have their own permissions and a scope: every record, or only the ones the person is assigned
+// to (migration 0014, enforced by row-level security). They get their own tabs in the next step of Addendum 2.
+const PERM_AREAS: [string, string, string[]][] = [AREAS[0],
+  ['projects', 'Projects', ['view', 'add', 'edit', 'delete']], ['clients', 'Clients', ['view', 'add', 'edit', 'delete']], ...AREAS.slice(1)];
+const SCOPED = ['projects', 'clients'];
+function grid(perms: string[], scopes: Row = {}) {
   return h('div', { class: 'scroll field--full' }, h('table', { class: 'perm' },
     h('caption', { class: 'sr-only' }, 'Access permissions'),
-    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))))),
-    h('tbody', null, AREAS.map(([area, label, acts]) => h('tr', null, h('th', { scope: 'row' }, label),
+    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))), h('th', { scope: 'col' }, 'Whose'))),
+    h('tbody', null, PERM_AREAS.map(([area, label, acts]) => h('tr', null, h('th', { scope: 'row' }, label),
       ACTIONS.map((a) => h('td', null, acts.includes(a) && h('input', {
         type: 'checkbox', name: 'perm', value: `${area}:${a}`, checked: perms.includes(`${area}:${a}`), 'aria-label': `${label}: ${a}`,
-      }))))))));
+      }))),
+      h('td', null, SCOPED.includes(area) && opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all',
+        { name: `scope_${area}`, 'aria-label': `${label}: whose records` })))))));
 }
 
 async function employees() {
@@ -1658,11 +1665,12 @@ function person(p?: Row) {
           p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
         h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
-        h('span', { class: 'help' }, 'Employees never publish, whatever is ticked here.'), grid(p?.perms ?? ['reviews:view', 'reviews:approve']))),
+        h('span', { class: 'help' }, 'Employees never publish, whatever is ticked here.'), grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'), btn('Back', route)),
   ), async (f, form) => {
     const perms = new FormData(form).getAll('perm');
-    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && route();
+    const scopes = Object.fromEntries(SCOPED.map((a) => [a, f[`scope_${a}`] === 'mine' ? 'mine' : 'all']));
+    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), active: 'active' in f, perms, scopes, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && route();
     if (f.password.length < 8) return msg('The temporary password needs at least 8 characters.');
     // Creating a login needs the service key, so this one step runs on the server (src/pages/api/admin/staff.ts).
     const res = await fetch('/api/admin/staff', {
