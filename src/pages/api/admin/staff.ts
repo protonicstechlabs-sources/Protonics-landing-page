@@ -62,7 +62,7 @@ export const DELETE: APIRoute = async ({ request }) => {
 
   const { error: gone } = await serverDb().auth.admin.deleteUser(id);
   if (gone && !/not.?found/i.test(gone.message)) {
-    return json({ error: 'They can no longer sign in, but removing their login didn’t finish. Press Delete again.' }, 502);
+    return json({ error: 'They can no longer sign in, but removing their login didn’t finish. Press Delete employee again.' }, 502);
   }
   return json({ ok: true });
 };
