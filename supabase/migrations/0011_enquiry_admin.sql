@@ -2,7 +2,7 @@
 -- fields, enquiry → customer → project in one step, project statuses that set their own dates, and the client portal
 -- (spec FR-301–306; DECISIONS D93, D95, D96).
 -- EXPAND ONLY (D93): safe to run while the current site is live. Old project statuses keep working; the new ones are
--- allowed alongside. The remap and the unique customer email come later, in 0012 (run only after this slice is live).
+-- allowed alongside. The remap and the unique customer email come later, in 0013 (run only after this slice is live).
 -- Rollback: supabase/rollbacks/0011_enquiry_admin_rollback.sql
 
 -- ===== Enquiries: new statuses, soft delete =====
@@ -95,7 +95,7 @@ begin
   if not found then raise exception 'not_found'; end if;
 end $$;
 
--- ===== Projects: setup fields and the new statuses (old ones still allowed until 0012) =====
+-- ===== Projects: setup fields and the new statuses (old ones still allowed until 0013) =====
 alter table projects add column enquiry_id uuid unique references enquiries (id) on delete set null;
 alter table projects add column description text check (length(description) <= 4000);
 alter table projects add column requirements text check (length(requirements) <= 4000);
@@ -106,14 +106,14 @@ alter table projects add column deliverables text[] not null default '{}';
 alter table projects add column code_owner text not null default 'client' check (code_owner in ('client', 'protonics', 'shared'));
 alter table projects add column approval_contact jsonb check (approval_contact is null or jsonb_typeof(approval_contact) = 'object');
 alter table projects add column extra jsonb not null default '{}' check (jsonb_typeof(extra) = 'object');  -- GST no., invoice name, …
-alter table projects add column legacy_status text;   -- the pre-0012 status, so the remap can be undone exactly
+alter table projects add column legacy_status text;   -- the pre-0013 status, so the remap can be undone exactly
 -- The final amount the money maths uses (agreed_price) always equals quoted − quoted × discount%, to the paisa.
 alter table projects add constraint projects_final_price
   check (quoted_price is null or agreed_price = quoted_price - round(quoted_price * discount_pct / 100));
 alter table projects drop constraint projects_status_check;
 alter table projects add constraint projects_status_check check (status in (
   'proposal', 'approved', 'design_approved', 'trial', 'successful', 'refund_requested',   -- new (D95)
-  'active', 'delivered', 'completed', 'rejected', 'cancelled'));                          -- old, removed by 0012
+  'active', 'delivered', 'completed', 'rejected', 'cancelled'));                          -- old, removed by 0013
 
 -- Status sets the dates that the payment schedule reads (D95): approved → 20% due, design approved → 30%,
 -- Delivered (saved as 'trial') starts the trial; the 50% falls due after it.
@@ -138,7 +138,7 @@ create index assignments_staff on assignments (staff_id);
 alter table subscriptions add column project_id uuid references projects (id) on delete set null;
 create index subscriptions_project on subscriptions (project_id);
 
-create index customers_email on customers (lower(email));   -- made unique by 0012 once duplicates are merged
+create index customers_email on customers (lower(email));   -- made unique by 0013 once duplicates are merged
 
 -- ===== Start project: enquiry → customer → project in one transaction (FR-304) =====
 -- p: { enquiry_id, match: "existing" | "new" | "different_person", customer_id (for existing), title, description,
@@ -226,7 +226,7 @@ revoke execute on function reschedule_enquiry(uuid, text, timestamptz), delete_e
 grant execute on function reschedule_enquiry(uuid, text, timestamptz), delete_enquiry(uuid, text), restore_enquiry(uuid),
   convert_enquiry(jsonb), client_projects() to authenticated;
 
--- ===== Reports and review requests accept the new statuses too (old ones until 0012) =====
+-- ===== Reports and review requests accept the new statuses too (old ones until 0013) =====
 create or replace function report_limited(p_day date, p_user uuid) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare

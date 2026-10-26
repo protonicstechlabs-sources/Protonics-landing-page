@@ -1211,3 +1211,95 @@ describe('admin enquiries, conversion and client portal (Admin v2 Slice 3, migra
     expect((await Q(`select count(*)::int n from enquiry_notes where enquiry_id = $1`, [enq])).rows[0].n).toBe(0);
   });
 });
+
+describe('leads like a CRM: canvas, call log, adding and importing (Admin v2 addendum, migration 0012)', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const add = (who, rows, source = 'import', detail = 'leads.csv', dry = false) =>
+    as(who, `select add_leads($1, $2, $3, $4) as r`, [JSON.stringify(rows), source, detail, dry]).then((x) => x.rows[0].r);
+
+  it('website enquiries keep their rules: email, phone, meeting type and a time are still required', async () => {
+    const bad = (extra) => Q(`insert into enquiries (name, email, phone, meeting_type, preferred_at) values ('W', $1, $2, $3, $4)`,
+      ['email' in extra ? extra.email : 'w@x.test', '+91 98765 43210', 'type' in extra ? extra.type : 'call', 'at' in extra ? extra.at : new Date().toISOString()]);
+    expect(await fails(bad({ email: null }))).toMatch(/enquiries_contact/);
+    expect(await fails(bad({ type: null }))).toMatch(/enquiries_contact/);
+    expect(await fails(bad({ at: null }))).toMatch(/enquiries_website_when/);
+  });
+
+  it('a dry run says what would happen to each row and writes nothing', async () => {
+    const before = (await Q(`select count(*)::int n from enquiries`)).rows[0].n;
+    const r = await add('founder', [{ name: 'Priya', phone: '98400 11111' }, { name: '', phone: '98400 22222' }], 'import', 'leads.csv', true);
+    expect(r).toEqual({ added: 1, rows: [{ row: 1, status: 'ok' }, { row: 2, status: 'name_missing' }] });
+    expect((await Q(`select count(*)::int n from enquiries`)).rows[0].n).toBe(before);
+  });
+
+  it('imports good rows, skips bad ones and duplicates, keeps notes in the canvas, and logs one History entry', async () => {
+    await Q(`insert into customers (name, email, phone) values ('Old client', 'old@client.test', '+91 99999 00000')`);
+    const r = await add('founder', [
+      { name: 'Priya', phone: '98400 11111', business: 'Priya Cafe', notes: 'Met at expo', referral: 'JustDial' },
+      { name: 'Arun', email: 'ARUN@shop.test' },
+      { name: 'Same phone', phone: '+91-98400-11111' },          // same last 10 digits as Priya, in the same file
+      { name: 'Client again', email: 'old@client.test' },       // already a customer
+      { name: 'Client phone', phone: '099999 00000' },          // a customer's phone
+      { name: 'No contact' },
+      { name: 'Bad email', email: 'not-an-email' },
+      { name: 'Bad phone', phone: 'call me' },
+      { name: 'x'.repeat(121), phone: '98400 33333' },
+    ]);
+    expect(r.added).toBe(2);
+    expect(r.rows.map((x) => x.status)).toEqual(['ok', 'ok', 'duplicate', 'duplicate', 'duplicate', 'contact_missing', 'bad_email', 'bad_phone', 'too_long']);
+    const rows = (await Q(`select e.name, e.email, e.source, e.source_detail, e.status, e.referral, c.body from enquiries e
+      left join lead_canvas c on c.enquiry_id = e.id where e.source = 'import' order by e.name`)).rows;
+    expect(rows).toEqual([
+      { name: 'Arun', email: 'arun@shop.test', source: 'import', source_detail: 'leads.csv', status: 'new', referral: null, body: null },
+      { name: 'Priya', email: null, source: 'import', source_detail: 'leads.csv', status: 'new', referral: 'JustDial', body: 'Met at expo' },
+    ]);
+    const log = (await Q(`select actor, detail from audit_log where action = 'import' order by id desc limit 1`)).rows[0];
+    expect(log).toMatchObject({ actor: ids.founder, detail: { title: '2 lead(s) added from the file leads.csv', added: 2 } });
+    // Importing the same file again adds nothing
+    expect((await add('founder', [{ name: 'Priya', phone: '98400 11111' }, { name: 'Arun', email: 'arun@shop.test' }])).added).toBe(0);
+  });
+
+  it('only staff with enquiries:add can add leads; visitors can’t call it at all', async () => {
+    expect(await fails(add('employee', [{ name: 'E', phone: '98400 44444' }]))).toMatch(/not_allowed/);
+    expect(await fails(add('anon', [{ name: 'A', phone: '98400 44444' }]))).toMatch(/permission denied/);
+    expect(await fails(add('founder', [{ name: 'S', phone: '98400 44444' }], 'website'))).toMatch(/bad_source/);
+  });
+
+  it('at most 2,000 rows per call', async () => {
+    const many = Array.from({ length: 2001 }, (_, i) => ({ name: `L${i}`, phone: `98400 ${String(50000 + i)}` }));
+    expect(await fails(add('founder', many, 'import', 'big.csv', true))).toMatch(/too_many_rows/);
+  });
+
+  it('the Google Sheet sync (the server) imports each row once by its key, even after rows move', async () => {
+    const first = await add('service', [{ name: 'Sheet A', phone: '98401 00001', key: 'p:9840100001' }, { name: 'Sheet B', email: 'b@sheet.test', key: 'e:b@sheet.test' }], 'sheet', 'Leads sheet / Sheet1');
+    expect(first.added).toBe(2);
+    const again = await add('service', [{ name: 'Sheet B', email: 'b@sheet.test', key: 'e:b@sheet.test' }, { name: 'Sheet C', phone: '98401 00003', key: 'p:9840100003' }], 'sheet', 'Leads sheet / Sheet1');
+    expect(again).toEqual({ added: 1, rows: [{ row: 1, status: 'already_imported' }, { row: 2, status: 'ok' }] });
+  });
+
+  it('notes canvas: one per lead, staff with edit write it under their own name, nobody deletes it', async () => {
+    const [{ id }] = (await Q(`select id from enquiries where name = 'Priya' and source = 'import'`)).rows;
+    await as('founder', `update lead_canvas set body = 'Met at expo. Wants a booking bot.', updated_by = $2 where enquiry_id = $1`, [id, ids.founder]);
+    expect((await Q(`select body from lead_canvas where enquiry_id = $1`, [id])).rows[0].body).toBe('Met at expo. Wants a booking bot.');
+    expect(await fails(as('founder', `delete from lead_canvas where enquiry_id = $1`, [id]))).toMatch(/permission denied/);
+    expect((await as('employee', `select * from lead_canvas`)).rows).toHaveLength(0);
+    const [{ id: arun }] = (await Q(`select id from enquiries where name = 'Arun'`)).rows;
+    await as('founder', `insert into lead_canvas (enquiry_id, body, updated_by) values ($1, 'First note', $2)`, [arun, ids.founder]);
+    expect(await fails(as('founder', `insert into lead_canvas (enquiry_id, body, updated_by) values ($1, 'x', $2)`, [arun, ids.cofounder]))).toMatch(/row-level security|duplicate/);
+  });
+
+  it('call log: dated entries with what they said and what I said; empty calls are refused', async () => {
+    const [{ id }] = (await Q(`select id from enquiries where name = 'Arun'`)).rows;
+    await as('founder', `insert into enquiry_notes (enquiry_id, kind, call_at, they_said, i_said) values ($1, 'call', now(), 'Wants a quote', 'Sending by Friday')`, [id]);
+    expect(await fails(as('founder', `insert into enquiry_notes (enquiry_id, kind, call_at) values ($1, 'call', now())`, [id]))).toMatch(/enquiry_notes_content/);
+    expect(await fails(as('founder', `insert into enquiry_notes (enquiry_id, kind, they_said) values ($1, 'call', 'x')`, [id]))).toMatch(/enquiry_notes_content/);
+    expect(await fails(as('founder', `insert into enquiry_notes (enquiry_id, body) values ($1, '  ')`, [id]))).toMatch(/enquiry_notes_content/);
+  });
+
+  it('daily reports count website enquiries only', async () => {
+    const today = (await Q(`select (now() at time zone 'Asia/Kolkata')::date as d`)).rows[0].d;
+    const website = (await Q(`select count(*)::int n from enquiries where source = 'website' and created_at >= (now() at time zone 'Asia/Kolkata')::date::timestamp at time zone 'Asia/Kolkata'`)).rows[0].n;
+    const r = (await Q(`select report_data($1) as r`, [today])).rows[0].r;
+    expect(r.today.enquiries).toBe(website);
+  });
+});

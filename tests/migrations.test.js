@@ -1,5 +1,5 @@
 // The Slice 3 migrations in the order Sai runs them, on a database that already holds old data (D93):
-// 0011 (expand) keeps the old admin working; 0012 (contract) stops on duplicate customer emails, then remaps
+// 0011 and 0012 (expand) keep the old admin working; 0013 (contract) stops on duplicate customer emails, then remaps
 // statuses without touching dates; both rollbacks bring the old state back.
 import { describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
@@ -10,8 +10,8 @@ const dir = new URL('../supabase/migrations/', import.meta.url);
 const sql = (f) => readFileSync(new URL(f, dir), 'utf8');
 const rollback = (f) => readFileSync(new URL(`../supabase/rollbacks/${f}`, import.meta.url), 'utf8');
 
-describe('Slice 3 migrations on old data (0011 expand, 0012 contract, rollbacks)', () => {
-  it('runs in order, keeps old behaviour until 0012, remaps exactly, and rolls back', async () => {
+describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)', () => {
+  it('runs in order, keeps old behaviour until 0013, remaps exactly, and rolls back', async () => {
     const db = new PGlite();
     await db.exec(stub);
     for (const f of readdirSync(dir).sort().filter((f) => f < '0011')) await db.exec(sql(f));
@@ -33,22 +33,23 @@ describe('Slice 3 migrations on old data (0011 expand, 0012 contract, rollbacks)
       design_approved_on, delivered_on, completed_on, rejected_on from projects order by title`)).rows;
     const before = await snapshot();
 
-    // 0011: the old admin's saves still work.
+    // 0011 and 0012: the old admin's saves still work.
     await db.exec(sql('0011_enquiry_admin.sql'));
+    await db.exec(sql('0012_leads_crm.sql'));
     await db.exec(`update projects set status = 'active' where title = 'p-proposal'; update projects set status = 'proposal' where title = 'p-proposal';`);
     await db.exec(`insert into customers (name, email) values ('A third time', 'a@shop.test')`);
     await db.exec(`delete from customers where name = 'A third time'`);
     expect(await snapshot()).toEqual(before);
 
-    // 0012 refuses while an email is on two customers, and changes nothing.
-    await expect(db.exec(sql('0012_enquiry_admin_contract.sql'))).rejects.toThrow(/1 email address\(es\) belong to more than one customer/);
+    // 0013 refuses while an email is on two customers, and changes nothing.
+    await expect(db.exec(sql('0013_enquiry_admin_contract.sql'))).rejects.toThrow(/1 email address\(es\) belong to more than one customer/);
     await db.exec('rollback').catch(() => {});
     expect(await snapshot()).toEqual(before);
 
     // After merging (docs/MERGE-CUSTOMERS.md): move the projects, delete the empty customer.
     await db.exec(`update projects set customer_id = 'c0000000-0000-0000-0000-000000000001' where customer_id = 'c0000000-0000-0000-0000-000000000002';
                    delete from customers where id = 'c0000000-0000-0000-0000-000000000002';`);
-    await db.exec(sql('0012_enquiry_admin_contract.sql'));
+    await db.exec(sql('0013_enquiry_admin_contract.sql'));
     const after = await snapshot();
     expect(after.map((p) => [p.title, p.status, p.legacy_status])).toEqual([
       ['p-active', 'approved', 'active'], ['p-cancelled', 'refund_requested', 'cancelled'], ['p-delivered', 'trial', 'delivered'],
@@ -59,9 +60,10 @@ describe('Slice 3 migrations on old data (0011 expand, 0012 contract, rollbacks)
     await expect(db.exec(`update projects set status = 'active' where title = 'p-active'`)).rejects.toThrow(/projects_status_check/);
     await expect(db.exec(`insert into customers (name, email) values ('Dup', 'A@SHOP.test')`)).rejects.toThrow(/customers_email/);
 
-    // Rollbacks: 0012's, then 0011's, bring the old statuses and rules back.
-    await db.exec(rollback('0012_enquiry_admin_contract_rollback.sql'));
+    // Rollbacks: 0013's, then 0011's, bring the old statuses and rules back.
+    await db.exec(rollback('0013_enquiry_admin_contract_rollback.sql'));
     expect((await snapshot()).map((p) => [p.title, p.status])).toEqual(before.map((p) => [p.title, p.status]));
+    await db.exec(rollback('0012_leads_crm_rollback.sql'));
     await db.exec(rollback('0011_enquiry_admin_rollback.sql'));
     expect(await snapshot()).toEqual(before.map((p) => ({ ...p, legacy_status: null })));
     await db.exec(`update projects set status = 'completed' where title = 'p-active'`);   // the old admin works as before

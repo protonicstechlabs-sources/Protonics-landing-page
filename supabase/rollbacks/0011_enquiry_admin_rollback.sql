@@ -1,5 +1,5 @@
--- Rollback for 0011_enquiry_admin.sql. Run only if the Slice 3 code is reverted too, and after 0012's rollback
--- if 0012 was run. Kept outside supabase/migrations so the tests, the restore check and the local stand-in never run it.
+-- Rollback for 0011_enquiry_admin.sql. Run only if the Slice 3 code is reverted too, and after 0013's rollback
+-- if 0013 was run. Kept outside supabase/migrations so the tests, the restore check and the local stand-in never run it.
 -- KEPT so no data is lost (the old code ignores them): the new project columns, the notes and meetings tables,
 -- the soft-delete columns. Soft-deleted enquiries become visible in the old admin again.
 

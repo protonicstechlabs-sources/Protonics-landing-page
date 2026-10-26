@@ -1,9 +1,9 @@
--- Admin v2 Slice 3, CONTRACT step (D93). Run ONLY after the Slice 3 code is live (after 0011 and the merge).
+-- Admin v2 Slice 3, CONTRACT step (D93). Run ONLY after the Slice 3 code is live (after 0011, 0012 and the merge).
 -- 1. Stops if any email belongs to more than one customer (merge them first: docs/MERGE-CUSTOMERS.md).
 -- 2. Moves projects to the new statuses (D95), keeping the old one in legacy_status, without touching their dates.
 -- 3. Allows only the new statuses from now on, and makes one customer per email (lower-case).
 -- All or nothing: if any step fails, nothing changes.
--- Rollback: supabase/rollbacks/0012_enquiry_admin_contract_rollback.sql
+-- Rollback: supabase/rollbacks/0013_enquiry_admin_contract_rollback.sql
 
 begin;
 

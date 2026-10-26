@@ -1,5 +1,5 @@
--- Rollback for 0012_enquiry_admin_contract.sql. Brings back the old statuses (from legacy_status) and allows
--- several customers per email again. Run 0011's rollback afterwards only if the Slice 3 code is reverted too.
+-- Rollback for 0013_enquiry_admin_contract.sql. Brings back the old statuses (from legacy_status) and allows
+-- several customers per email again. Run the 0012 and 0011 rollbacks afterwards only if the Slice 3 code is reverted too.
 -- Kept outside supabase/migrations so the test runner, the restore check and the local stand-in never run it.
 
 begin;
