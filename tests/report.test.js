@@ -44,4 +44,10 @@ describe('limited employee report', () => {
     expect(text).toContain('Also: 3 reviews waiting for moderation.');
     expect(text).not.toMatch(/₹|enquir/);
   });
+  it('names the new project statuses in plain words (Admin v2, D95)', () => {
+    const { text } = limitedReport({ day: '2026-10-18', projects: [{ title: 'Bot', status: 'design_approved', changes: 0 }, { title: 'App', status: 'trial', changes: 0 }],
+      enquiries: null, reviews_pending: null, waitlist: null }, 'Asha');
+    expect(text).toContain('• Bot: in progress, design approved');
+    expect(text).toContain('• App: delivered, in trial');
+  });
 });
