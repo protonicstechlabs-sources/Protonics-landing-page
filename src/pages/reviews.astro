@@ -27,7 +27,7 @@ const shown = filter && labels[filter] ? all.filter((r) => r.label === filter) :
         <figcaption><strong>{r.name}</strong> <span class="muted">· {labels[r.label]}</span></figcaption>
       </figure>
     )) : (
-      <div class="tile empty span-12"><h3>{all.length ? 'No reviews with this label yet' : 'Reviews will appear here once approved'}</h3></div>
+      <div class="tile empty span-12"><h3>{all.length ? 'No reviews with this label yet' : 'Reviews will appear here once approved'}</h3><p class="muted">Each review shows the reviewer’s name and rating. Email addresses are never shown.</p></div>
     )}
   </div>
 
@@ -43,10 +43,10 @@ const shown = filter && labels[filter] ? all.filter((r) => r.label === filter) :
 <style>
   .rv { margin: 0; display: flex; flex-direction: column; gap: 14px; min-height: 220px; }
   .rv blockquote { margin: 0; }
-  .big { background: var(--field); color: var(--field-ink); }
+  .big { border: 2px solid var(--ink); background: transparent; }
   .big blockquote { font-size: var(--step-lead); line-height: 1.3; }
   .stars-ro { color: var(--accent); letter-spacing: 2px; }
   .rv figcaption { margin-top: auto; }
-  .intro { display: grid; gap: 16px; align-content: start; padding: 0 8px; }
-  .intro h2 { font-size: var(--step-head); }
+  .intro { display: grid; gap: 16px; align-content: start; }
+  .empty { justify-items: start; }
 </style>

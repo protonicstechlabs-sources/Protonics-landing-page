@@ -7,7 +7,7 @@ const types = { hardware: 'Hardware', software: 'Software', integrated: 'Integra
 const filter = Astro.url.searchParams.get('type') as keyof typeof types | null;
 const all = offerings.filter((o) => o.kind === 'product');
 const shown = filter && types[filter] ? all.filter((o) => o.product_type === filter) : all;
-const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download: 'Download' } as const;
 ---
 <Site title="Products" description="Protonics Tech Labs' technical products: hardware, software, and integrated solutions.">
@@ -23,16 +23,17 @@ const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download
   <div class="board">
     {shown.length ? shown.map((p, i) => (
       <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i % 6}`}>
-        <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
         {p.images[0] && <img class="pimg" src={p.images[0]} alt="" width="640" height="400" loading="lazy">}
         <h3>{p.name}</h3>
         {p.summary && <p>{p.summary}</p>}
         <p class="muted meta">{p.product_type ? types[p.product_type] : 'Product'} · {actionName[p.action]}</p>
+        <span class="go">See the product <Fragment set:html={arrow} /></span>
       </a>
     )) : (
       <div class="tile empty span-12">
         <h3>{all.length ? 'No products of this kind yet' : 'Products are coming soon'}</h3>
-        <p class="muted">Want something built for your business in the meantime? <a href="/enquiry">Tell us about your project</a>.</p>
+        <p class="muted">Want something built for your business in the meantime?</p>
+        <a class="btn" href="/enquiry">Tell us about your project</a>
       </div>
     )}
   </div>
@@ -41,4 +42,6 @@ const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download
 <style>
   .pimg { margin: calc(var(--pad) * -1) calc(var(--pad) * -1) 8px; width: calc(100% + var(--pad) * 2); max-width: none; aspect-ratio: 16 / 10; object-fit: cover; }
   .meta { margin-top: auto; }
+  .empty { justify-items: start; }
+  .pimg { border-radius: var(--r-card) var(--r-card) 0 0; }
 </style>

@@ -17,7 +17,7 @@ const types = { hardware: 'Hardware', software: 'Software', integrated: 'Hardwar
 ---
 <Site title={p.name} description={p.summary ?? undefined} schema={[breadcrumbSchema(Astro.url.origin, [['Products', '/products'], [p.name, `/products/${p.slug}`]])]}>
   <header class="page-head">
-    <a class="link back" href="/products">Products</a>
+    <a class="link back" href="/products">← Products</a>
     <h1 data-reveal>{p.name}</h1>
     {p.summary && <p data-reveal style="--i:1">{p.summary}</p>}
     <p class="muted" data-reveal style="--i:1">{p.product_type ? types[p.product_type] : 'Product'}</p>
@@ -89,8 +89,8 @@ const types = { hardware: 'Hardware', software: 'Software', integrated: 'Hardwar
   .back { justify-self: start; }
   .h { font-size: var(--step-lead); letter-spacing: -0.02em; margin-bottom: 8px; }
   .gallery { display: grid; gap: var(--gap); }
-  .gallery img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
-  .act { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 18px; min-height: 280px; background: var(--field); color: var(--field-ink); }
+  .gallery img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: var(--r-card); }
+  .act { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 18px; min-height: 280px; }
   .act p:first-child { font-size: var(--step-lead); line-height: 1.3; }
   .files { display: grid; gap: 6px; }
 </style>

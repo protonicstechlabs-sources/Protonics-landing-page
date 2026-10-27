@@ -41,8 +41,8 @@ const social = site.social.length > 0; // the Social tile shows once there are r
   .tile { display: flex; flex-direction: column; gap: 12px; min-height: 200px; }
   .big { justify-content: space-between; align-items: flex-start; min-height: 300px; }
   .big h2 { font-size: var(--step-head); }
-  .wa-tile { background: var(--field); color: var(--field-ink); }
-  h3 { font-size: var(--step-lead); letter-spacing: -0.02em; }
-  .meet { background: var(--band); color: var(--band-ink); }
-  .meet .muted { color: var(--band-muted); }
+  .wa-tile { border: 2px solid var(--ink); background: transparent; }
+  .wa-tile .btn { background: var(--wa); border-color: var(--wa); color: var(--wa-ink); }
+  .big .btn { margin-top: auto; }
+  .big .link { font-size: var(--step-lead); }
 </style>

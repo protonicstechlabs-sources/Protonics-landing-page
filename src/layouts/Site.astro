@@ -1,11 +1,13 @@
 ---
-import '../styles/global.css';
-import jost from '../assets/fonts/jost-latin.woff2?url';
+import '../styles/site.css';
+import fraunces from '../assets/fonts/fraunces-600-latin.woff2?url';
+import instrument from '../assets/fonts/instrument-sans-latin.woff2?url';
 import { orgSchema, site, supportGmail, supportMail, WA_HELLO, waLink } from '../lib/site';
 
 // schema: extra structured data for this page; noindex: keep sign-in and account pages out of search.
-interface Props { title?: string; description?: string; schema?: object[]; noindex?: boolean }
-const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.', schema = [], noindex = false } = Astro.props;
+// footerCta: false on pages that already end with the enquiry form, so it isn't asked twice.
+interface Props { title?: string; description?: string; schema?: object[]; noindex?: boolean; footerCta?: boolean }
+const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.', schema = [], noindex = false, footerCta = true } = Astro.props;
 const pageTitle = title ? `${title} · Protonics Tech Labs` : 'Protonics Tech Labs · Helping businesses grow through technology';
 const path = Astro.url.pathname;
 const nav = [
@@ -13,12 +15,18 @@ const nav = [
 ];
 const here = (href: string) => (path === href || path.startsWith(href + '/') ? 'page' : undefined);
 const wa = waLink(WA_HELLO);
+const onEnquiry = path === '/enquiry';
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const waIcon = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 0 0 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .1-1.3c0-.1-.2-.2-.5-.3z"/></svg>';
+const ext = '<svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>';
+const sun = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 ---
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{pageTitle}</title>
   <meta name="description" content={description}>
   <meta property="og:title" content={pageTitle}>
@@ -31,6 +39,8 @@ const wa = waLink(WA_HELLO);
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Protonics Tech Labs: helping businesses grow through technology.">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbf9f6">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15110e">
   {noindex && <meta name="robots" content="noindex">}
   {site.googleVerification && <meta name="google-site-verification" content={site.googleVerification}>}
   {site.bingVerification && <meta name="msvalidate.01" content={site.bingVerification}>}
@@ -39,10 +49,18 @@ const wa = waLink(WA_HELLO);
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
   {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
-  <link rel="preload" href={jost} as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href={fraunces} as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href={instrument} as="font" type="font/woff2" crossorigin>
   <script is:inline>
     document.documentElement.classList.add('js');
-    try { const t = localStorage.getItem('promote-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    try {
+      const t = localStorage.getItem('promote-theme');
+      if (t) {
+        document.documentElement.dataset.theme = t;
+        // A chosen theme also colours the browser bar, whatever the device setting.
+        document.querySelectorAll('meta[name="theme-color"]').forEach((m) => (m.content = t === 'dark' ? '#15110e' : '#fbf9f6'));
+      }
+    } catch (e) {}
   </script>
 </head>
 <body>
@@ -50,20 +68,19 @@ const wa = waLink(WA_HELLO);
 
   <header class="bar">
     <a class="brand" href="/">
-      <span class="logo-slot" aria-hidden="true">P</span>Protonics
+      <span class="logo-slot" aria-hidden="true">P</span><span>Protonics</span>
     </a>
     <nav class="nav" aria-label="Main">
       {nav.map(([href, label]) => <a href={href} aria-current={here(href)}>{label}</a>)}
     </nav>
     <div class="bar-end">
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch colour theme">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-      </button>
-      <ul class="bar-links">
-        <li><a class="login" href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a></li>
-        <li><a class="btn" href="/enquiry">Tell us about your project</a></li>
-      </ul>
-      <button class="icon-btn menu-btn" id="menu-open" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-menu">
+      <div class="seg theme-seg" role="group" aria-label="Colour theme">
+        <button type="button" data-theme-set="light" aria-pressed="false" title="Light theme"><Fragment set:html={sun} /><span class="lbl">Light</span><span class="sr-only lbl-sr"> theme</span></button>
+        <button type="button" data-theme-set="dark" aria-pressed="false" title="Dark theme"><Fragment set:html={moon} /><span class="lbl">Dark</span><span class="sr-only lbl-sr"> theme</span></button>
+      </div>
+      <a class="btn btn--line login" href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a>
+      <a class="btn bar-cta" href="/enquiry">Tell us about your project</a>
+      <button class="menu-btn" id="menu-open" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
     </div>
@@ -71,50 +88,64 @@ const wa = waLink(WA_HELLO);
 
   <div class="mobile-menu" id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" hidden>
     <div class="mobile-menu-top">
-      <span class="brand"><span class="logo-slot logo-slot--inv" aria-hidden="true">P</span>Protonics</span>
-      <button class="icon-btn" id="menu-close" type="button" aria-label="Close menu">
+      <span class="brand"><span class="logo-slot" aria-hidden="true">P</span>Protonics</span>
+      <button class="menu-btn" id="menu-close" type="button" aria-label="Close menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
+    <a class="btn menu-cta" href="/enquiry">Tell us about your project <Fragment set:html={arrow} /></a>
     <ul>
-      <li><a href="/">Home</a></li>
-      {nav.map(([href, label]) => <li><a href={href}>{label}</a></li>)}
-      <li><a href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a></li>
+      <li><a href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a></li>
+      {nav.map(([href, label]) => <li><a href={href} aria-current={here(href)}>{label}</a></li>)}
     </ul>
-    <a class="btn btn--light" href="/enquiry">Tell us about your project</a>
+    <div class="menu-foot">
+      <a class="btn btn--line" href={`/login?next=${encodeURIComponent(path)}`} data-account>Log in</a>
+      {wa && <a class="btn btn--line" href={wa} target="_blank" rel="noopener"><Fragment set:html={waIcon} />WhatsApp<span class="sr-only"> (opens in a new tab)</span></a>}
+    </div>
   </div>
 
   <p class="offline" role="status" data-offline hidden>You’re offline. Forms will work again once you’re back online.</p>
   <main id="main"><slot /></main>
 
   <footer class="footer">
-    <div class="mark" role="img" aria-label="Protonics" data-mark>
-      {[...'PROTONICS'].map((ch, i) => (
-        <span aria-hidden="true" style={`--h:${[100, 78, 90, 66, 84, 72, 96, 70, 88][i]}%;--c:var(${['--ink', '--muted', '--accent'][i % 3]});--d:${i * 60}ms`}>{ch}</span>
-      ))}
-    </div>
-    <div class="foot">
+    {!onEnquiry && footerCta && (
+      <div class="foot-cta wrap">
+        <h2>Tell us about your project.</h2>
+        <p>Three short steps, no login. We read every request and reply on WhatsApp or email.</p>
+        <div class="foot-acts">
+          <a class="btn" href="/enquiry">Tell us about your project <Fragment set:html={arrow} /></a>
+          {wa && <a class="btn btn--line" href={wa} target="_blank" rel="noopener"><Fragment set:html={waIcon} />Chat on WhatsApp<span class="sr-only"> (opens in a new tab)</span></a>}
+        </div>
+      </div>
+    )}
+    <div class="foot wrap">
       <nav aria-labelledby="f-explore"><h2 class="foot-title" id="f-explore">Explore</h2>
         <ul>{nav.slice(0, 4).map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul></nav>
-      <nav aria-labelledby="f-policies"><h2 class="foot-title" id="f-policies">Policies</h2>
-        <ul><li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms</a></li><li><a href="/refunds">Refund and Cancellation</a></li></ul></nav>
       <nav aria-labelledby="f-contact"><h2 class="foot-title" id="f-contact">Contact</h2>
         <ul>
           <li><a href="/contact">Contact page</a></li>
-          {site.email && <li><a href={supportMail()}>{site.email}</a> <span aria-hidden="true">·</span> <a class="gmail" href={supportGmail()} target="_blank" rel="noopener">Open in Gmail<span class="sr-only"> (opens in a new tab)</span></a></li>}
+          {site.email && <li><a href={supportMail()}>{site.email}</a></li>}
+          {site.email && <li><a class="gmail" href={supportGmail()} target="_blank" rel="noopener">Open in Gmail<span class="sr-only"> (opens in a new tab)</span></a></li>}
           {wa && <li><a href={`tel:+${site.whatsapp}`}>{site.phone}</a></li>}
-          {wa && <li><a href={wa} target="_blank" rel="noopener">WhatsApp<span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a></li>}
           {site.social.map((s) => <li><a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}
         </ul></nav>
-      <div aria-labelledby="f-about" role="group"><h2 class="foot-title" id="f-about">Protonics Tech Labs</h2><p>{site.tagline}</p><p class="muted">Run by {site.owner}, sole proprietor. {site.place}.</p></div>
+      <nav aria-labelledby="f-policies"><h2 class="foot-title" id="f-policies">Policies</h2>
+        <ul><li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms</a></li><li><a href="/refunds">Refund and Cancellation</a></li></ul></nav>
+      <div role="group" aria-labelledby="f-about"><h2 class="foot-title" id="f-about">Protonics Tech Labs</h2><p>{site.tagline}</p><p class="muted">Run by {site.owner}, sole proprietor. {site.place}.</p></div>
     </div>
-    <div class="copy"><span>© {new Date().getFullYear()} Protonics Tech Labs</span><a href="#main">Back to top</a></div>
+    <div class="copy wrap"><span>© {new Date().getFullYear()} Protonics Tech Labs</span><a href="#main">Back to top</a></div>
   </footer>
 
+  <!-- Desktop: the WhatsApp button floats; phones: it sits in the bottom bar with the enquiry button. -->
   <a class="wa" href={wa || '/contact#whatsapp'} {...(wa ? { target: '_blank', rel: 'noopener' } : {})}>
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 0 0 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .1-1.3c0-.1-.2-.2-.5-.3z"/></svg>
-    <span class="wa-text">Chat on WhatsApp</span>{wa && <><span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></>}
+    <Fragment set:html={waIcon} /><span class="wa-text">Chat on WhatsApp</span>{wa && <><span class="sr-only"> (opens in a new tab)</span><Fragment set:html={ext} /></>}
   </a>
+  <nav class="dock" aria-label="Quick actions">
+    {!onEnquiry && <a class="btn" href="/enquiry">Tell us about your project</a>}
+    <a class={`btn dock-wa${onEnquiry ? ' dock-wa--wide' : ''}`} href={wa || '/contact#whatsapp'} {...(wa ? { target: '_blank', rel: 'noopener' } : {})}>
+      <Fragment set:html={waIcon} /><span class={onEnquiry ? '' : 'sr-only'}>{onEnquiry ? 'Prefer WhatsApp? Chat with us' : 'Chat on WhatsApp'}</span>{wa && <span class="sr-only"> (opens in a new tab)</span>}
+    </a>
+  </nav>
 
   <script>
     const root = document.documentElement;
@@ -125,16 +156,23 @@ const wa = waLink(WA_HELLO);
     const net = () => { offline.hidden = navigator.onLine; };
     addEventListener('online', net); addEventListener('offline', net); net();
 
-    // Theme toggle (follows the device until the visitor picks one)
-    const dark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
-    const themeBtn = document.getElementById('theme')!;
-    const label = () => themeBtn.setAttribute('aria-label', dark() ? 'Switch to light mode' : 'Switch to dark mode');
-    label();
-    themeBtn.addEventListener('click', () => {
-      root.dataset.theme = dark() ? 'light' : 'dark';
-      try { localStorage.setItem('promote-theme', root.dataset.theme); } catch {}
-      label();
-    });
+    // Theme switch: follows the device until the visitor picks one; the active half is always filled (D19).
+    const deviceDark = matchMedia('(prefers-color-scheme: dark)');
+    const current = () => root.dataset.theme || (deviceDark.matches ? 'dark' : 'light');
+    const themeBtns = document.querySelectorAll<HTMLButtonElement>('[data-theme-set]');
+    const syncTheme = () => {
+      const t = current();
+      themeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === t)));
+      document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => (m.content = t === 'dark' ? '#15110e' : '#fbf9f6'));
+      dispatchEvent(new CustomEvent('themechange', { detail: t }));
+    };
+    themeBtns.forEach((b) => b.addEventListener('click', () => {
+      root.dataset.theme = b.dataset.themeSet;
+      try { localStorage.setItem('promote-theme', b.dataset.themeSet!); } catch {}
+      syncTheme();
+    }));
+    deviceDark.addEventListener('change', () => { if (!root.dataset.theme) syncTheme(); });
+    syncTheme();
 
     // Mobile menu
     const menu = document.getElementById('mobile-menu')!;
@@ -147,7 +185,7 @@ const wa = waLink(WA_HELLO);
         menu.classList.add('open');
       } else {
         menu.classList.remove('open');
-        setTimeout(() => { if (!menu.classList.contains('open')) menu.hidden = true; }, 450);
+        setTimeout(() => { if (!menu.classList.contains('open')) menu.hidden = true; }, reduce ? 0 : 260);
       }
       openBtn.setAttribute('aria-expanded', String(open));
       document.body.style.overflow = open ? 'hidden' : '';
@@ -156,6 +194,14 @@ const wa = waLink(WA_HELLO);
     openBtn.addEventListener('click', () => setMenu(true));
     closeBtn.addEventListener('click', () => setMenu(false));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) setMenu(false); });
+    // Keep keyboard focus inside the open menu.
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const f = [...menu.querySelectorAll<HTMLElement>('a, button')];
+      const [first, last] = [f[0], f[f.length - 1]];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
 
     // "Log in" becomes the customer's name once signed in (REQUIREMENTS: navigation flow, after login).
     // ponytail: reads supabase-js's stored session directly to avoid loading the SDK on every page.
@@ -191,66 +237,89 @@ const wa = waLink(WA_HELLO);
         io.unobserve(en.target);
       }
     }, { rootMargin: '0px 0px -10% 0px' });
-    document.querySelectorAll('[data-reveal], [data-mark]').forEach((el) => io.observe(el));
+    document.querySelectorAll('[data-reveal]').forEach((el) => io.observe(el));
   </script>
 </body>
 </html>
 
 <style is:global>
-  .bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 24px; padding: 12px calc(var(--margin) + 8px); background: var(--bg); }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: var(--step-lead); letter-spacing: -0.02em; text-decoration: none; }
-  .logo-slot { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: var(--step-small); }
-  .logo-slot--inv { background: var(--band-ink); color: var(--band); }
-  .nav { display: flex; gap: 4px; margin-left: 16px; }
-  .nav a { position: relative; padding: 8px 12px; text-decoration: none; font-weight: 500; }
-  .nav a::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 4px; height: 2px; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 250ms var(--ease-out); }
-  .nav a:hover::after, .nav a:focus-visible::after, .nav a[aria-current]::after { transform: scaleX(1); }
-  .bar-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  .icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--surface); cursor: pointer; transition: background-color 200ms, transform 180ms; }
-  .icon-btn:hover { background: var(--surface-2); }
-  .icon-btn:active { transform: scale(0.94); }
-  .icon-btn svg { width: 20px; height: 20px; }
-  .login { padding: 0 18px; min-height: 44px; max-width: 220px; display: inline-flex; align-items: center; border-radius: 999px; background: var(--surface); text-decoration: none; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .login:hover { background: var(--surface-2); }
-  .menu-btn { display: none; }
-  .mobile-menu { position: fixed; inset: 0; z-index: 90; background: var(--band); color: var(--band-ink); padding: 16px 20px 32px; display: flex; flex-direction: column; transform: translateY(-100%); transition: transform 450ms var(--ease-out); }
-  .mobile-menu.open { transform: none; }
-  .mobile-menu-top { display: flex; justify-content: space-between; align-items: center; }
-  .mobile-menu .icon-btn { background: var(--band-row); color: var(--band-ink); }
-  .mobile-menu ul { margin-top: 32px; display: grid; gap: 2px; }
-  .mobile-menu ul a { display: block; padding: 8px 0; font-size: 2rem; font-weight: 700; letter-spacing: -0.03em; text-decoration: none; }
-  .mobile-menu .btn { margin-top: auto; min-height: 56px; }
-  @media (max-width: 1100px) { .nav, .bar .btn, .bar .login { display: none; } .menu-btn { display: grid; } }
+  /* Header */
+  .bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 20px; min-height: 72px;
+    padding: 10px var(--gutter); background: color-mix(in oklab, var(--paper) 94%, transparent); border-bottom: 1px solid color-mix(in oklab, var(--ink) 10%, transparent); }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-family: var(--font-display); font-weight: 600; font-size: 1.5rem; letter-spacing: -0.02em; text-decoration: none; }
+  .logo-slot { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 0.95rem; }
+  .nav { display: flex; gap: 2px; margin-left: 8px; }
+  .nav a { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 999px; text-decoration: none; font-weight: 550; white-space: nowrap; }
+  .nav a[aria-current] { background: var(--surface); }
+  .nav a[aria-current]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 8px; height: 2px; background: var(--accent); }
+  .bar-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  /* A long signed-in first name ends in "…" (full email in the tooltip); a flex box can't show the ellipsis. */
+  .login { display: inline-block; max-width: 180px; line-height: 44px; overflow: hidden; text-overflow: ellipsis; padding: 0 18px; }
+  .menu-btn { display: none; place-items: center; width: 48px; height: 48px; border: 2px solid var(--ink); border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; }
+  .menu-btn svg { width: 22px; height: 22px; }
+  .menu-btn:active { transform: scale(0.95); }
+  @media (hover: hover) and (pointer: fine) { .nav a:hover { background: var(--surface); } .menu-btn:hover { background: var(--surface); } }
+  @media (max-width: 1360px) { .nav, .bar .login { display: none; } .menu-btn { display: grid; } }
+  /* Narrow headers: icons only; the words stay for screen readers ("Light theme", "Dark theme"). */
+  @media (max-width: 1000px), (min-width: 1361px) and (max-width: 1500px) { .theme-seg .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .theme-seg button { width: 44px; padding: 0; } }
+  @media (max-width: 900px) { .bar .bar-cta { display: none; } }
+  @media (max-width: 760px) { .bar { min-height: 64px; padding: 8px 16px; gap: 8px; } .brand { font-size: 1.35rem; } }
 
-  /* Bottom padding keeps the last footer row (Back to top) clear of the WhatsApp button (WCAG 2.4.11). */
-  .footer { margin-top: var(--section); background: var(--surface); padding: 64px var(--margin) 96px; }
-  .mark { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; align-items: end; height: clamp(150px, 34svh, 340px); }
-  .mark span { display: grid; place-items: end center; height: var(--h); background: var(--c); color: var(--bg); font-weight: 700; font-size: clamp(2rem, 0.8rem + 7vw, 8.5rem); line-height: 0.8; overflow: hidden; transform-origin: bottom; transition: transform 600ms var(--ease-out) var(--d); }
-  .js .mark span { transform: scaleY(0.2); }
-  .js .mark.in span { transform: none; }
-  .foot { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px var(--gap); margin-top: 56px; padding: 0 8px; }
-  .foot > * { display: grid; gap: 6px; align-content: start; }
-  .foot ul { display: grid; gap: 6px; }
-  /* Real headings for the footer groups, looking exactly like the old bold labels. */
-  .foot-title { font-size: inherit; font-weight: 500; letter-spacing: normal; line-height: inherit; margin-bottom: 4px; }
-  .ext { width: 0.85em; height: 0.85em; margin-left: 3px; vertical-align: -0.05em; }
-  .bar-links, .bar-links li { display: contents; }
-  .foot a { text-decoration: none; }
-  .foot a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .copy { margin-top: 48px; padding: 0 8px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--step-small); color: var(--muted); }
+  /* Menu sheet: follows the theme, enquiry first */
+  .mobile-menu { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; gap: 20px; padding: 12px 16px calc(24px + env(safe-area-inset-bottom));
+    background: var(--paper); color: var(--ink); overflow-y: auto; overscroll-behavior: contain;
+    opacity: 0; transform: translateY(-12px); transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out); }
+  .mobile-menu.open { opacity: 1; transform: none; }
+  .mobile-menu-top { display: flex; justify-content: space-between; align-items: center; min-height: 48px; }
+  .mobile-menu .menu-cta { min-height: 56px; width: 100%; }
+  .mobile-menu ul { display: grid; }
+  .mobile-menu ul a { display: flex; align-items: center; min-height: 56px; font-family: var(--font-display); font-size: 2rem; letter-spacing: -0.02em; text-decoration: none; border-bottom: 1px solid color-mix(in oklab, var(--ink) 12%, transparent); }
+  .mobile-menu ul a[aria-current] { color: var(--accent); }
+  .menu-foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 10px; }
+  .menu-foot .btn { flex: 1; }
+  .menu-foot svg { width: 20px; height: 20px; }
+
+  /* Footer: a closing call to action, then the links */
+  .footer { margin-top: var(--section); background: var(--surface); padding: 0 0 32px; }
+  .foot-cta { display: grid; gap: 16px; padding-top: clamp(56px, 8vw, 112px); padding-bottom: clamp(40px, 6vw, 72px); }
+  .foot-cta h2 { font-size: clamp(2.5rem, 1.4rem + 4vw, 5rem); max-width: 14ch; }
+  .foot-cta p { font-size: var(--step-lead); max-width: 44ch; }
+  .foot-acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+  .foot-acts svg { width: 20px; height: 20px; }
+  .foot { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; padding-top: 32px; border-top: 1px solid color-mix(in oklab, var(--ink) 14%, transparent); }
+  .foot > * { display: grid; gap: 4px; align-content: start; min-width: 0; }
+  .foot-title { font-family: var(--font); font-size: var(--step-small); font-weight: 650; letter-spacing: 0; line-height: 1.4; color: var(--muted); margin-bottom: 4px; }
+  .foot a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 500; overflow-wrap: anywhere; }
+  .foot p { font-size: var(--step-small); }
+  .ext { width: 0.85em; height: 0.85em; margin-left: 3px; }
+  .copy { margin-top: 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--step-small); color: var(--muted); }
+  .copy a { display: inline-flex; align-items: center; min-height: 44px; }
+  @media (hover: hover) and (pointer: fine) { .foot a:hover { text-decoration: underline; text-underline-offset: 4px; } }
   @media (max-width: 900px) { .foot { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 480px) { .foot > :nth-child(2), .foot > :nth-child(4) { grid-column: 1 / -1; } .footer { padding-top: 8px; } }
+  .footer:not(:has(.foot-cta)) .foot { border-top: 0; }
 
-  .offline { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 70; max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 500; text-align: center; }
+  .offline { position: fixed; left: 50%; bottom: calc(var(--bar-h) + 16px); transform: translateX(-50%); z-index: 70; max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 999px; background: var(--ink); color: var(--paper); font-weight: 600; text-align: center; }
   .offline[hidden] { display: none; }
-  .wa { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 20px 0 16px; border-radius: 999px; background: var(--wa); color: var(--wa-ink); font-weight: 500; text-decoration: none; transition: transform 200ms var(--ease-out); }
-  .wa:hover { transform: translateY(-3px); }
-  .wa svg:first-child { width: 26px; height: 26px; }
+
+  /* WhatsApp (desktop) */
+  .wa { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 20px 0 16px;
+    border-radius: 999px; background: var(--wa); color: var(--wa-ink); font-weight: 650; text-decoration: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); transition: transform 160ms var(--ease-out); }
+  .wa > svg:first-child { width: 26px; height: 26px; }
   .wa .ext { width: 14px; height: 14px; margin-left: -4px; }
-  /* Icon-only on phones: the words stay for screen readers, so the name never changes. */
+  .wa:active { transform: scale(0.97); }
+  @media (hover: hover) and (pointer: fine) { .wa:hover { transform: translateY(-2px); } }
+
+  /* Phone and tablet bottom bar: enquiry + WhatsApp within thumb reach; never covers content (the page pads for it). */
+  .dock { display: none; }
   @media (max-width: 900px) {
-    .wa .wa-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .wa .ext { display: none; }
-    .wa { padding: 0 15px; }
+    .wa { display: none; }
+    .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      background: var(--paper); border-top: 1px solid color-mix(in oklab, var(--ink) 14%, transparent); }
+    .dock .btn { flex: 1; min-height: 52px; padding: 0 16px; }
+    .dock .dock-wa { flex: 0 0 56px; padding: 0; background: var(--wa); border-color: var(--wa); color: var(--wa-ink); }
+    .dock .dock-wa--wide { flex: 1; padding: 0 16px; }
+    .dock .dock-wa svg { width: 26px; height: 26px; }
+    body { padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
   }
-  @media (prefers-reduced-motion: reduce) { .js .mark span { transform: none; } }
 </style>

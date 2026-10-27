@@ -226,7 +226,7 @@ const next = safeNext(Astro.url.searchParams.get('next'));
   .intro h1 { font-size: var(--step-head); }
   .auth [data-view], .auth form { display: grid; gap: 16px; }
   .auth [hidden] { display: none; }
-  .google { background: var(--bg); color: var(--ink); width: 100%; }
+  .google { background: transparent; color: var(--ink); border-color: var(--ink); width: 100%; }
   .google svg { width: 20px; height: 20px; }
   .or { color: var(--muted); text-align: center; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; }

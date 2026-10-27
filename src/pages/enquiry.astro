@@ -24,8 +24,10 @@ const picked = offerings.filter((o) => selected.includes(o.slug));
 
 <style>
   .top { padding-top: clamp(32px, 6vw, 96px); }
-  .intro { display: flex; flex-direction: column; gap: 20px; padding: 0 8px; }
-  .intro h1 { font-size: var(--step-head); }
-  .intro ul { display: grid; gap: 10px; }
-  .intro li { padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); }
+  .intro { display: flex; flex-direction: column; gap: 20px; }
+  .intro h1 { font-size: clamp(2.5rem, 1.4rem + 3.4vw, 4.25rem); }
+  .intro p { font-size: var(--step-lead); }
+  .intro ul { display: grid; gap: 10px; color: var(--muted); }
+  .intro li { padding-left: 14px; border-left: 3px solid var(--ink); }
+  @media (max-width: 900px) { .top { padding-top: 24px; } .intro { gap: 12px; } }
 </style>

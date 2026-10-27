@@ -20,7 +20,7 @@ const { Content } = texts[`../content/legal/${page.file}.md`];
 </Site>
 
 <style>
-  .legal { padding: clamp(32px, 6vw, 96px) 8px 0; max-width: 72ch; display: grid; gap: 16px; min-width: 0; }
+  .legal { padding: clamp(32px, 6vw, 96px) 0 0; max-width: 72ch; display: grid; gap: 16px; min-width: 0; }
   .legal :global(h1) { font-size: var(--step-head); margin-bottom: 8px; }
   .legal :global(h2) { font-size: var(--step-lead); margin-top: 24px; }
   /* Each paragraph is one source line, so a line break inside one (the contact block) is kept. */
@@ -29,6 +29,6 @@ const { Content } = texts[`../content/legal/${page.file}.md`];
   .legal :global(a) { text-underline-offset: 4px; }
   /* Tables scroll sideways inside their own box on phones, never the page. */
   .legal :global(table) { display: block; overflow-x: auto; border-collapse: collapse; background: var(--surface); }
-  .legal :global(th), .legal :global(td) { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--surface-2); min-width: 9em; }
+  .legal :global(th), .legal :global(td) { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--field-line); min-width: 9em; }
   .legal :global(th) { font-weight: 600; }
 </style>

@@ -15,7 +15,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
 ---
 <Site title={p.title} description={p.body.slice(0, 160)} schema={[breadcrumbSchema(Astro.url.origin, [['Our Work', '/work'], [p.title, `/work/${p.slug}`]])]}>
   <header class="page-head">
-    <a class="link back" href="/work">Our work</a>
+    <a class="link back" href="/work">← Our work</a>
     <h1 data-reveal>{p.title}</h1>
     <p data-reveal style="--i:1">{p.body}</p>
     {linked && <a class="link" href={`/${linked.kind === 'product' ? 'products' : 'services'}/${linked.slug}`} data-reveal style="--i:2">{linked.name}</a>}
@@ -28,7 +28,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
   )}
 
   <section class="section board" aria-labelledby="rv">
-    <div class="span-12 section-head" style="padding-inline:8px"><h2 id="rv">Reviews for this work</h2></div>
+    <div class="span-12"><h2 id="rv">Reviews for this work</h2></div>
     {mine.map((r) => (
       <figure class="tile span-4 rv">
         <p class="stars-ro"><Fragment set:html={stars(r.rating)} /></p>
@@ -46,11 +46,12 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
 
 <style>
   .back { justify-self: start; }
-  .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--gap); padding: 0 var(--margin); }
-  .pics img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+  .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--gap); max-width: calc(var(--max) + var(--gutter) * 2); margin-inline: auto; padding: 0 var(--gutter); }
+  .pics img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: var(--r-card); }
   .rv { margin: 0; display: grid; gap: 12px; }
   .rv blockquote { margin: 0; }
   .stars-ro { color: var(--accent); }
-  .cta { display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; background: var(--band); color: var(--band-ink); }
-  .cta .btn { align-self: flex-start; background: var(--band-ink); color: var(--band); }
+  .cta { display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; }
+  .cta p { font-size: var(--step-title); font-weight: 650; }
+  .cta .btn { align-self: flex-start; }
 </style>

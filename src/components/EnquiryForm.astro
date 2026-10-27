@@ -14,7 +14,7 @@ const groups = categories
 const wa = waLink();
 ---
 <form class="form enq" action="/api/enquiry" method="post" novalidate data-api>
-  <div class="progress" aria-hidden="true"><span class="on"></span><span></span><span></span></div>
+  <ol class="progress" aria-hidden="true"><li class="on">About you</li><li>What you need</li><li>Meeting</li></ol>
   <p class="req-note">Fields marked * are required</p>
   <p class="form-error" data-summary tabindex="-1" role="alert" hidden></p>
   <noscript><p class="form-error">This form needs JavaScript turned on. You can also {wa ? <a href={wa}>message us on WhatsApp</a> : 'contact us'}.</p></noscript>
@@ -85,7 +85,7 @@ const wa = waLink();
   </div>
 
   <div class="form-nav">
-    <button class="btn btn--quiet" type="button" data-back hidden>Back</button>
+    <button class="btn btn--line" type="button" data-back hidden>Back</button>
     <button class="btn" type="button" data-next>Next</button>
     <span class="help when-why" id="when-why" hidden>Choose a date and a time to continue.</span>
     <button class="btn" type="button" data-review aria-describedby="when-why">Review and send</button>
@@ -96,7 +96,7 @@ const wa = waLink();
     <h2 id="review-title">Check your enquiry</h2>
     <div data-review-list></div>
     <div class="review-actions">
-      <button class="btn btn--quiet" type="button" data-edit-back>Back to edit</button>
+      <button class="btn btn--line" type="button" data-edit-back>Back to edit</button>
       <button class="btn" type="submit">Confirm and send</button>
     </div>
   </dialog>
@@ -107,12 +107,13 @@ const wa = waLink();
   import { apiForm } from '../scripts/api-form';
   import { emailHint } from '../scripts/email-hint';
   import { istToIso, meetingRange } from '../lib/meeting';
+  import { phoneProblem } from '../lib/enquiry-step';
 
   const form = document.querySelector<HTMLFormElement>('form.enq')!;
   const $ = <T extends HTMLElement = HTMLInputElement>(s: string) => form.querySelector<T>(s)!;
   emailHint($('#f-email'));
   const steps = [...form.querySelectorAll<HTMLFieldSetElement>('[data-step]')];
-  const bars = form.querySelectorAll('.progress span');
+  const bars = form.querySelectorAll('.progress li');
   const back = $<HTMLButtonElement>('[data-back]'), next = $<HTMLButtonElement>('[data-next]'), review = $<HTMLButtonElement>('[data-review]');
   const dialog = $<HTMLDialogElement>('dialog.review'), list = $<HTMLElement>('[data-review-list]');
   const date = $('#f-date'), time = $('#f-time'), cdate = $('#f-cdate'), ctime = $('#f-ctime');
@@ -223,15 +224,37 @@ const wa = waLink();
   show(0, false);
   syncType();
   form.classList.add('ready');
-  next.addEventListener('click', () => {
-    const bad = [...steps[at].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.checkValidity());
-    if (bad) return bad.reportValidity();
-    show(at + 1);
+  // Errors show under their field, in the site's own words where we have them; focus goes to the first one.
+  const clearErr = (el: HTMLElement) => { el.removeAttribute('aria-invalid'); el.closest('.field')?.querySelector('.err[data-local]')?.remove(); };
+  const flag = (el: HTMLInputElement) => {
+    const field = el.closest('.field');
+    if (!field) return;
+    const span = Object.assign(document.createElement('span'), { className: 'err', id: `err-${el.name}` });
+    span.dataset.local = '';
+    span.textContent = el.validationMessage;
+    field.append(span);
+    el.setAttribute('aria-invalid', 'true');
+    el.setAttribute('aria-describedby', span.id);
+  };
+  const stepOk = (i: number) => {
+    const fields = [...steps[i].querySelectorAll<HTMLInputElement>('input, textarea')].filter((el) => !el.disabled);
+    fields.forEach(clearErr);
+    const phone = steps[i].querySelector<HTMLInputElement>('#f-phone');
+    if (phone) phone.setCustomValidity(phoneProblem($<HTMLSelectElement>('[name="phone_cc"]').value, phone.value));
+    const bad = fields.filter((el) => !el.checkValidity());
+    bad.forEach(flag);
+    bad[0]?.focus();
+    return bad.length === 0;
+  };
+  form.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.id === 'f-phone') el.setCustomValidity('');
+    if (el.getAttribute('aria-invalid') && el.checkValidity()) clearErr(el);
   });
+  next.addEventListener('click', () => { if (stepOk(at)) show(at + 1); });
   back.addEventListener('click', () => show(at - 1));
   review.addEventListener('click', () => {
-    const bad = [...steps[last].querySelectorAll<HTMLInputElement>('input, textarea')].find((el) => !el.disabled && !el.checkValidity());
-    if (bad) return bad.reportValidity();
+    if (!stepOk(last)) return;
     if (!timesOk()) return;
     fill();
     dialog.showModal();
@@ -258,6 +281,7 @@ const wa = waLink();
     steps.forEach((s) => (s.hidden = true));
     $<HTMLElement>('.form-nav').hidden = true;
     $<HTMLElement>('.progress').hidden = true;
+    $<HTMLElement>('.req-note').hidden = true;
     const ok = $<HTMLElement>('[data-ok]');
     ok.hidden = false;
     ok.focus();
@@ -268,9 +292,9 @@ const wa = waLink();
   /* Country code + number; the database keeps "+<code><number>" (D113). */
   .phone { display: grid; grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr); gap: 8px; }
   .phone select { min-width: 0; }
-  .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .progress span { height: 6px; background: var(--surface-2); transition: background-color 300ms; }
-  .progress span.on { background: var(--accent); }
+  .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .progress li { padding-top: 10px; border-top: 4px solid var(--surface-2); font-size: var(--step-small); font-weight: 600; color: var(--muted); transition: border-color 300ms, color 300ms; }
+  .progress li.on { border-top-color: var(--accent); color: var(--ink); }
   .svc-group { display: grid; gap: 6px; margin-top: 10px; }
   .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .check input { width: 22px; height: 22px; accent-color: var(--accent); }
@@ -282,12 +306,12 @@ const wa = waLink();
   /* With JavaScript, show only step 1 from the first paint, so the page doesn't jump when the script starts. */
   .js form.enq:not(.ready) [data-step] ~ [data-step], .js form.enq:not(.ready) .form-nav [data-review] { display: none; }
   .ist-note { margin: 0; font-weight: 500; }
-  .call-slot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; padding: 16px; background: var(--surface-2); }
+  .call-slot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; padding: 16px; border-radius: var(--r-field); background: var(--surface-2); }
   .call-slot[hidden] { display: none; }
   .call-slot > .label { grid-column: 1 / -1; }
   /* The review dialog: centred, fades and settles in (no movement with reduced motion: global rule). */
   dialog.review { width: min(560px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 0; padding: 24px;
-    background: var(--bg); color: var(--ink); overscroll-behavior: contain;
+    border-radius: var(--r-card); background: var(--paper); color: var(--ink); overscroll-behavior: contain; box-shadow: 0 24px 60px rgb(0 0 0 / 0.3);
     opacity: 1; transform: scale(1); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
   @starting-style { dialog.review[open] { opacity: 0; transform: scale(0.97); } }
   dialog.review::backdrop { background: rgb(0 0 0 / 0.5); }

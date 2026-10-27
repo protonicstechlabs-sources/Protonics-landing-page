@@ -1,6 +1,6 @@
 ---
 import Site from '../layouts/Site.astro';
-import FlowBoard from '../components/FlowBoard.astro';
+import HeroCounter from '../components/HeroCounter.astro';
 import EnquiryForm from '../components/EnquiryForm.astro';
 import { catalog, homeSections, reviews, work } from '../lib/db';
 import { previewOk } from '../lib/server';
@@ -17,7 +17,7 @@ const [{ categories, offerings }, posts, approved, sections] = await Promise.all
 const shown = sections.filter((s) => s.visible);
 const enquiryHref = shown.some((s) => s.style === 'enquiry') ? '#enquiry' : '/enquiry';
 const svcCats = categories.filter((c) => c.kind === 'service' || c.slug === 'technical-products');
-// Homepage tiles name the featured services of each group (all of them if none are featured).
+// Homepage cards name the featured services of each group (all of them if none are featured).
 const itemsOf = (id: string) => {
   const all = offerings.filter((o) => o.category_id === id);
   return all.some((o) => o.featured) ? all.filter((o) => o.featured) : all;
@@ -26,36 +26,35 @@ const products = offerings.filter((o) => o.kind === 'product');
 const featuredProducts = (products.filter((o) => o.featured).length ? products.filter((o) => o.featured) : products).slice(0, 3);
 const featuredWork = (posts.filter((p) => p.featured).length ? posts.filter((p) => p.featured) : posts).slice(0, 5);
 const latest = approved.slice(0, 3);
-const shapes = ['svc--a', 'svc--b', 'svc--c', 'svc--d'];
-const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const typeName = { hardware: 'Hardware', software: 'Software', integrated: 'Hardware + software' } as const;
 const labelName = { client: 'Client', verified: 'Verified user', public: 'Public' } as const;
 ---
-<Site>
+<Site footerCta={!shown.some((s) => s.style === 'enquiry')}>
   {preview && <p class="preview-bar" role="status">Preview of the draft. Visitors still see the published page.</p>}
   {shown.map((s) => {
     const v = s.fields;
     const hid = `h-${s.id}`;
     return <Fragment>
       {s.style === 'hero' && (
-        <section class="board hero" aria-labelledby={hid}>
-          <div class="tile hero-head">
-            <h1 id={hid} data-reveal>{v.title}</h1>
-            <div>
-              {v.text && <p data-reveal style="--i:1">{v.text}</p>}
-              <div class="hero-actions" data-reveal style="--i:2">
+        <section class="hero" aria-labelledby={hid}>
+          <div class="hero-grid wrap">
+            <div class="hero-copy">
+              <h1 id={hid}>{v.title}</h1>
+              {v.text && <p class="lede">{v.text}</p>}
+              <div class="hero-acts">
                 <a class="btn" href={enquiryHref}>{v.button || 'Tell us about your project'} <Fragment set:html={arrow} /></a>
-                <a class="btn btn--quiet" href="/services">See our services</a>
+                <a class="btn btn--line" href="/services">See our services</a>
               </div>
             </div>
+            <HeroCounter />
           </div>
-          <FlowBoard />
           {v.benefits?.length > 0 && (
-            <div class="benefits">
+            <ul class="benefits wrap">
               {v.benefits.map((b: { title: string; text: string }, i: number) => (
-                <div class="tile benefit" data-reveal style={`--i:${i + 2}`}><h2>{b.title}</h2>{b.text && <p>{b.text}</p>}</div>
+                <li data-reveal style={`--i:${i}`}><h2>{b.title}</h2>{b.text && <p>{b.text}</p>}</li>
               ))}
-            </div>
+            </ul>
           )}
         </section>
       )}
@@ -66,30 +65,25 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
             <h2 id={hid} data-reveal>{v.title}</h2>
             {v.text && <p data-reveal style="--i:1">{v.text}</p>}
           </div>
-          <div class="board">
+          <div class="board swipe svc-row">
             {svcCats.map((c, i) => {
-              // Nothing live in this group yet ("Coming soon"): a plain tile, not a link with an arrow.
+              // Nothing live in this group yet ("Coming soon"): a plain card, not a link.
               const soon = c.kind === 'product' && itemsOf(c.id).length === 0;
-              const Tile = soon ? 'div' : 'a';
+              const Card = soon ? 'div' : 'a';
               return (
-              <Tile class={`tile go-tile svc ${shapes[i] ?? 'svc--d'}${soon ? ' soon' : ''}`} href={soon ? undefined : c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
-                {!soon && <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>}
-                <h3>{c.name}</h3>
-                {c.summary && <p>{c.summary}</p>}
-                {i === 0 && (
-                  <div class="chat" data-ui aria-label="Example WhatsApp conversation with an AI agent">
-                    <div class="bubble bubble--in">Hi, are you open on Sunday?<small>Customer · 9:14 pm</small></div>
-                    <div class="bubble bubble--out">Yes, 11 am to 10 pm. Would you like to book a table?<small>AI agent · 9:14 pm</small></div>
-                    <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
-                  </div>
-                )}
-                {itemsOf(c.id).length > 0 ? <ul class="inline-list">{itemsOf(c.id).map((o) => <li>{o.name}</li>)}</ul>
-                  : c.kind === 'product' && <p class="inline-list">Coming soon</p>}
-              </Tile>
-            ); })}
-            <div class="tile svc svc--more" data-reveal style="--i:4">
+                <Card class={`tile svc ${soon ? 'soon' : 'go-tile'}`} href={soon ? undefined : c.kind === 'product' ? '/products' : `/services#${c.slug}`} data-reveal style={`--i:${i}`}>
+                  <h3>{c.name}</h3>
+                  {c.summary && <p>{c.summary}</p>}
+                  {itemsOf(c.id).length > 0 ? <ul class="inline-list">{itemsOf(c.id).map((o) => <li>{o.name}</li>)}</ul>
+                    : c.kind === 'product' && <p class="inline-list">Coming soon</p>}
+                  {!soon && <span class="go">See what’s included <Fragment set:html={arrow} /></span>}
+                </Card>
+              );
+            })}
+            <div class="tile svc-more" data-reveal style={`--i:${svcCats.length}`}>
               <h3>Need something not listed?</h3>
-              <a class="btn btn--light" href={enquiryHref}>Ask us</a>
+              <p>Tell us the problem; we’ll say honestly whether we can help.</p>
+              <a class="btn btn--line" href={enquiryHref}>Ask us</a>
             </div>
           </div>
         </section>
@@ -101,83 +95,75 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
             <h2 id={hid} data-reveal>{v.title}</h2>
             {v.text && <p data-reveal style="--i:1">{v.text}</p>}
           </div>
-          <ol class="steps">
+          <ol class="steps wrap">
             {(v.steps ?? []).map((st: { title: string; text: string }, i: number) => (
-              <li class="tile step" data-reveal style={`--i:${i};--h:${220 + i * 55}px`}><h3>{st.title}</h3>{st.text && <p set:html={countify(st.text)} />}</li>
+              <li data-reveal style={`--i:${i}`}><h3>{st.title}</h3>{st.text && <p set:html={countify(st.text)} />}</li>
             ))}
           </ol>
         </section>
       )}
 
-      {s.style === 'products' && (
+      {s.style === 'products' && featuredProducts.length > 0 && (
         <section class="section" aria-labelledby={hid}>
           <div class="section-head">
             <h2 id={hid} data-reveal>{v.title}</h2>
-            {products.length > 0 && <a class="link" href="/products" data-reveal style="--i:1">All products</a>}
+            <a class="btn btn--line" href="/products" data-reveal style="--i:1">All products</a>
           </div>
-          <div class="board">
-            {featuredProducts.length ? featuredProducts.map((p, i) => (
+          <div class="board swipe">
+            {featuredProducts.map((p, i) => (
               <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i}`}>
-                <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
                 {p.images[0] && <img src={p.images[0]} alt="" width="640" height="400" loading="lazy" class="tile-img">}
                 <h3>{p.name}</h3>
-                <p class="muted">{p.product_type ? typeName[p.product_type] : 'Product'}</p>
-              </a>
-            )) : (
-              <div class="tile empty span-12" data-reveal>
-                <h3>Products are coming soon</h3>
-                <p class="muted">Hardware, software, and both together. Need something built now? <a href={enquiryHref}>Tell us about your project</a>.</p>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {s.style === 'work' && featuredWork.length > 0 && (
-        <section class="work-band" aria-labelledby={hid}>
-          <div class="section-head">
-            <h2 id={hid} data-reveal>{v.title}</h2>
-            <a class="link" href="/work" data-reveal style="--i:1">All projects</a>
-          </div>
-          <div class="wall" data-reveal style="--i:2">
-            {featuredWork.map((p) => (
-              <a href={`/work/${p.slug}`} class="wall-item">
-                {p.images[0] && <img src={p.images[0]} alt="" loading="lazy" width="800" height="500">}
-                <span>{p.title}</span>
+                <p>{p.product_type ? typeName[p.product_type] : 'Product'}</p>
+                <span class="go">See the product <Fragment set:html={arrow} /></span>
               </a>
             ))}
           </div>
         </section>
       )}
 
-      {s.style === 'reviews' && (
+      {s.style === 'work' && featuredWork.length > 0 && (
         <section class="section" aria-labelledby={hid}>
           <div class="section-head">
             <h2 id={hid} data-reveal>{v.title}</h2>
-            <a class="link" href="/reviews" data-reveal style="--i:1">All reviews</a>
+            <a class="btn btn--line" href="/work" data-reveal style="--i:1">All projects</a>
           </div>
-          <div class="board">
-            {latest.length ? latest.map((r, i) => (
+          <div class="board swipe">
+            {featuredWork.map((p, i) => (
+              <a href={`/work/${p.slug}`} class={`tile go-tile work-card ${i === 0 ? 'span-8' : 'span-4'}`} data-reveal style={`--i:${i}`}>
+                {p.images[0] && <img src={p.images[0]} alt="" loading="lazy" width="800" height="500" class="tile-img">}
+                <h3>{p.title}</h3>
+                <span class="go">See the project <Fragment set:html={arrow} /></span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {s.style === 'reviews' && latest.length > 0 && (
+        <section class="section" aria-labelledby={hid}>
+          <div class="section-head">
+            <h2 id={hid} data-reveal>{v.title}</h2>
+            <a class="btn btn--line" href="/reviews" data-reveal style="--i:1">All reviews</a>
+          </div>
+          <div class="board swipe">
+            {latest.map((r, i) => (
               <figure class="tile review span-4" data-reveal style={`--i:${i}`}>
-                <p class="review-stars"><Fragment set:html={stars(r.rating)} /></p>
+                <p><Fragment set:html={stars(r.rating)} /></p>
                 <blockquote><p>{r.body}</p></blockquote>
                 <figcaption><strong>{r.name}</strong> <span class="muted">· {labelName[r.label]}</span></figcaption>
               </figure>
-            )) : (
-              <div class="tile empty span-7" data-reveal><h3>Reviews will appear here once approved</h3><p class="muted">Each review shows the reviewer’s name and rating. Email addresses are never shown.</p></div>
-            )}
-            <div class={`tile review-cta ${latest.length ? 'span-12' : 'span-5'}`} data-reveal style="--i:1">
-              {v.cta && <p>{v.cta}</p>}
-              <a class="btn btn--light" href="/reviews#review">{v.button || 'Write a review'}</a>
-            </div>
+            ))}
+          </div>
+          <div class="review-cta wrap" data-reveal>
+            {v.cta && <p>{v.cta}</p>}
+            <a class="btn btn--line" href="/reviews#review">{v.button || 'Write a review'}</a>
           </div>
         </section>
       )}
 
       {s.style === 'marquee' && v.text && (
-        <div class="marquee" aria-hidden="true">
-          <div class="marquee-track">{Array.from({ length: 6 }, () => <span>{v.text}</span>)}</div>
-        </div>
+        <p class="statement wrap" data-reveal><a href={enquiryHref}>{v.text} <Fragment set:html={arrow} /></a></p>
       )}
 
       {s.style === 'enquiry' && (
@@ -203,17 +189,17 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
       )}
 
       {s.style === 'cta' && (
-        <section class="section board" aria-labelledby={v.title ? hid : undefined}>
-          <div class="tile cta-tile span-12" data-reveal>
+        <section class="section wrap" aria-labelledby={v.title ? hid : undefined}>
+          <div class="tile cta-tile" data-reveal>
             {v.title && <h2 id={hid}>{v.title}</h2>}
             {v.text && <p>{v.text}</p>}
-            {v.button && <a class="btn" href={v.link && safeLink(v.link) ? v.link : enquiryHref}>{v.button}</a>}
+            {v.button && <a class="btn" href={v.link && safeLink(v.link) ? v.link : enquiryHref}>{v.button} <Fragment set:html={arrow} /></a>}
           </div>
         </section>
       )}
 
       {s.style === 'image' && v.src && (
-        <figure class="section image-block" data-reveal>
+        <figure class="section image-block wrap" data-reveal>
           <img src={v.src} alt={v.alt} loading="lazy">
           {v.caption && <figcaption class="muted">{v.caption}</figcaption>}
         </figure>
@@ -223,88 +209,68 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
 </Site>
 
 <style>
-  .hero { padding-top: 4px; }
-  .hero-head { grid-column: span 12; display: grid; gap: 32px; align-content: space-between; min-height: min(56svh, 560px); }
-  .hero-head h1 { font-size: var(--step-display); }
-  .hero-head p { font-size: var(--step-lead); line-height: 1.3; max-width: 34ch; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
-  .hero :global(.flow) { grid-column: span 7; }
-  .benefits { grid-column: span 5; display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
-  .benefit { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; min-height: 200px; }
-  .benefit:nth-child(2), .benefit:nth-child(3) { background: var(--surface-2); }
-  .benefit:nth-child(4) { background: var(--field); color: var(--field-ink); }
-  .benefit h2 { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.1; }
-  .benefit p { font-size: var(--step-small); }
+  /* Hero: the headline is the largest paint; the 3D sits beside it on desktop and under the button on phones. */
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(24px, 4vw, 64px); align-items: center;
+    padding-top: clamp(32px, 5vw, 80px); }
+  .hero-copy { display: grid; gap: 20px; align-content: center; }
+  .hero-copy h1 { font-size: clamp(2.75rem, 1.2rem + 4.4vw, 5.25rem); max-width: 13ch; }
+  .lede { font-size: var(--step-lead); line-height: 1.45; max-width: 36ch; }
+  .hero-acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+  .benefits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-top: clamp(40px, 6vw, 88px); }
+  .benefits li { display: grid; gap: 6px; align-content: start; padding-top: 16px; border-top: 3px solid var(--ink); }
+  .benefits h2 { font-family: var(--font); font-size: var(--step-title); font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; }
+  .benefits p { color: var(--muted); }
 
-  .svc--a { grid-column: span 7; grid-row: span 2; min-height: 520px; background: var(--field); color: var(--field-ink); }
-  .svc--a:hover { background: var(--field); }
-  .soon:hover { background: var(--surface); }
-  .svc--b, .svc--c { grid-column: span 5; }
-  .svc--d { grid-column: span 8; }
-  .svc--more { grid-column: span 4; background: var(--band); color: var(--band-ink); display: flex; flex-direction: column; justify-content: space-between; gap: 16px; min-height: 240px; }
-  .svc--more h3 { font-size: clamp(1.5rem, 1rem + 1.6vw, 2.5rem); }
-  .svc--more .btn { align-self: flex-start; }
-  .chat { display: grid; gap: 8px; max-width: 440px; }
-  .bubble { padding: 10px 14px; max-width: 85%; border-radius: 14px; line-height: 1.35; }
-  .bubble--in { background: var(--bg); color: var(--ink); border-bottom-left-radius: 4px; }
-  .bubble--out { background: var(--ink); color: var(--bg); justify-self: end; border-bottom-right-radius: 4px; }
-  .bubble small { display: block; font-size: var(--step-small); opacity: 0.75; margin-top: 2px; }
-  .typing { display: inline-flex; gap: 4px; padding: 14px; background: var(--ink); border-radius: 14px; justify-self: end; }
-  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--bg); animation: blink 1.2s infinite; }
-  .typing i:nth-child(2) { animation-delay: 0.2s; }
-  .typing i:nth-child(3) { animation-delay: 0.4s; }
-  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+  .svc-row { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .svc { grid-column: span 6; min-height: 240px; }
+  .svc h3 { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.25rem); letter-spacing: -0.02em; line-height: 1.05; max-width: 18ch; }
+  .svc .inline-list { font-weight: 600; }
+  .soon { display: flex; flex-direction: column; gap: 12px; }
+  .svc-more { grid-column: span 12; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; background: transparent; border: 2px solid var(--ink); }
+  .svc-more h3 { font-size: var(--step-title); }
+  .svc-more p { color: var(--muted); flex: 1 1 280px; }
 
-  .steps { display: flex; align-items: flex-end; gap: var(--gap); padding: 0 var(--margin); margin: 0; list-style: none; }
-  .step { flex: 1 1 0; min-height: var(--h, 220px); display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
-  .step h3 { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.1; }
-  .step p { font-size: var(--step-small); }
-  .step :global(strong) { font-variant-numeric: tabular-nums; }
-  .step:nth-child(2) { background: var(--surface-2); }
-  .step:nth-child(4) { background: var(--field); color: var(--field-ink); }
-  .step:last-child { background: var(--accent); color: var(--accent-ink); }
+  /* Steps: one row on desktop, the last step in the accent; a plain list on phones (never collapses). */
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 24px; }
+  .steps li { display: grid; gap: 8px; align-content: start; padding-top: 18px; border-top: 3px solid var(--ink); }
+  .steps li:last-child { border-top-color: var(--accent); }
+  .steps li:last-child h3 { color: var(--accent); }
+  .steps p { color: var(--muted); }
+  .steps :global(strong) { color: var(--ink); font-variant-numeric: tabular-nums; }
 
-  .preview-bar { position: sticky; top: 68px; z-index: 40; margin: 0 var(--margin) 8px; padding: 10px 16px; background: var(--accent); color: var(--accent-ink); font-weight: 500; max-width: none; }
-  .text-block p { white-space: pre-line; max-width: 65ch; }
-  .cta-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; background: var(--field); color: var(--field-ink); min-height: 240px; justify-content: flex-end; }
-  .cta-tile h2 { font-size: var(--step-head); max-width: 18ch; }
-  .image-block { margin: var(--section) var(--margin) 0; display: grid; gap: 10px; }
-  .image-block img { width: 100%; height: auto; max-height: 80svh; object-fit: cover; }
+  .tile-img { margin: calc(var(--pad) * -1) calc(var(--pad) * -1) 8px; width: calc(100% + var(--pad) * 2); max-width: none; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-card) var(--r-card) 0 0; }
+  .review { margin: 0; display: flex; flex-direction: column; gap: 14px; }
+  .review blockquote { font-size: var(--step-lead); line-height: 1.4; }
+  .review figcaption { margin-top: auto; }
+  .review-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 24px; }
 
-  .tile-img { margin: calc(var(--pad) * -1) calc(var(--pad) * -1) 8px; width: calc(100% + var(--pad) * 2); max-width: none; aspect-ratio: 16 / 10; object-fit: cover; }
-
-  .work-band { background: var(--band); color: var(--band-ink); margin-top: var(--section); padding: var(--section) 0 calc(var(--section) * 0.6); }
-  .work-band h2 { font-size: clamp(3.5rem, 1rem + 8vw, 8.5rem); text-transform: uppercase; line-height: 0.9; }
-  .wall { display: flex; flex-wrap: wrap; gap: var(--gap); padding: 0 var(--margin); }
-  .wall-item { flex: 1 1 280px; display: grid; gap: 8px; text-decoration: none; }
-  .wall-item:nth-child(3n + 1) { flex-basis: 480px; }
-  .wall-item img { width: 100%; height: 300px; object-fit: cover; transition: opacity 300ms; }
-  .wall:hover .wall-item:not(:hover) img { opacity: 0.6; }
-
-  .review { display: flex; flex-direction: column; gap: 16px; margin: 0; }
-  .review blockquote { margin: 0; font-size: var(--step-lead); line-height: 1.3; }
-  .review-stars { color: var(--accent); letter-spacing: 2px; }
-  .review-cta { background: var(--ink); color: var(--bg); display: flex; flex-direction: column; justify-content: space-between; gap: 24px; }
-  .review-cta .btn { align-self: flex-start; background: var(--bg); color: var(--ink); }
-
-  .marquee { margin-top: var(--section); overflow: hidden; background: var(--accent); color: var(--accent-ink); padding: 28px 0; }
-  .marquee-track { display: flex; width: max-content; animation: slide 38s linear infinite; }
-  .marquee:hover .marquee-track { animation-play-state: paused; }
-  .marquee span { font-size: clamp(3rem, 1rem + 7vw, 7.5rem); font-weight: 700; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; padding-right: 0.6em; }
-  @keyframes slide { to { transform: translateX(-50%); } }
+  .statement { padding-top: var(--section); }
+  .statement a { font-family: var(--font-display); font-weight: 600; font-size: clamp(2.5rem, 1rem + 5vw, 5.5rem); letter-spacing: -0.03em; line-height: 1; text-decoration: none; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.3em; }
+  .statement a :global(svg) { width: 0.7em; height: 0.7em; color: var(--accent); transition: transform 200ms var(--ease-out); }
+  .statement { max-width: none; }
+  @media (hover: hover) and (pointer: fine) { .statement a:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 10px; } .statement a:hover :global(svg) { transform: translateX(6px); } }
 
   .enq-intro { display: flex; flex-direction: column; gap: 20px; }
-  .enq-intro h2 { font-size: var(--step-head); }
-  .enq-intro ul { display: grid; gap: 10px; }
-  .enq-intro li { padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); }
+  .enq-intro ul { display: grid; gap: 10px; color: var(--muted); }
+  .enq-intro li { padding-left: 14px; border-left: 3px solid var(--ink); }
+  .text-block p { white-space: pre-line; max-width: 65ch; }
+  .cta-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; padding: clamp(28px, 4vw, 56px); }
+  .cta-tile h2 { max-width: 18ch; }
+  .image-block { display: grid; gap: 10px; }
+  .image-block img { width: 100%; height: auto; max-height: 80svh; object-fit: cover; border-radius: var(--r-card); }
+  .preview-bar { position: sticky; top: 72px; z-index: 40; margin: 0 var(--gutter) 8px; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--paper); font-weight: 600; max-width: none; }
 
+  /* Phone: headline, sentence, one button, then the counter. Shorter sections, swipe rows. */
   @media (max-width: 900px) {
-    .hero-head { min-height: auto; }
-    .benefits { grid-column: span 2; }
-    .benefit { min-height: 150px; }
-    .benefit h2 { font-size: var(--step-body); }
-    .svc--a { min-height: auto; }
-    .steps { flex-direction: column; align-items: stretch; }
-    .step { min-height: 0; }
+    .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-top: 20px; }
+    .hero-copy h1 { font-size: clamp(2.6rem, 1.6rem + 5vw, 3.5rem); }
+    .benefits { grid-template-columns: 1fr 1fr; gap: 20px 16px; margin-top: 40px; }
+    .benefits p { font-size: var(--step-small); }
+    .steps { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .steps li { grid-template-columns: minmax(0, 1fr); padding: 16px 0; border-top-width: 2px; }
+    .svc-row { grid-template-columns: none; }
+    .svc, .svc-more { grid-column: auto; min-height: 220px; }
+    .svc-more { flex-direction: column; align-items: flex-start; justify-content: space-between; }
   }
+  @media (max-width: 760px) { .hero-acts .btn--line { display: none; } .hero-acts .btn { width: 100%; } }
 </style>
