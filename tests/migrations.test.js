@@ -51,6 +51,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
                    delete from customers where id = 'c0000000-0000-0000-0000-000000000002';`);
     await db.exec(sql('0013_enquiry_admin_contract.sql'));
     await db.exec(sql('0014_team.sql'));
+    await db.exec(sql('0015_permission_grid.sql'));
     const after = await snapshot();
     expect(after.map((p) => [p.title, p.status, p.legacy_status])).toEqual([
       ['p-active', 'approved', 'active'], ['p-cancelled', 'refund_requested', 'cancelled'], ['p-delivered', 'trial', 'delivered'],
@@ -62,6 +63,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await expect(db.exec(`insert into customers (name, email) values ('Dup', 'A@SHOP.test')`)).rejects.toThrow(/customers_email/);
 
     // Rollbacks: 0013's, then 0011's, bring the old statuses and rules back.
+    await db.exec(rollback('0015_permission_grid_rollback.sql'));
     await db.exec(rollback('0014_team_rollback.sql'));
     await db.exec(rollback('0013_enquiry_admin_contract_rollback.sql'));
     expect((await snapshot()).map((p) => [p.title, p.status])).toEqual(before.map((p) => [p.title, p.status]));
@@ -71,4 +73,22 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await db.exec(`update projects set status = 'completed' where title = 'p-active'`);   // the old admin works as before
     expect((await db.query(`select count(*)::int n from information_schema.columns where table_name = 'projects' and column_name = 'quoted_price'`)).rows[0].n).toBe(1);   // columns kept
   }, 60_000); // builds a database from every migration: slower than a unit test
+});
+
+describe('permission grid migration on old permissions (0015)', () => {
+  it('Manage becomes Add, Edit and Delete; Money edit gains Approve; unknown boxes are dropped; nobody loses a right; rollback restores Manage', async () => {
+    const db = new PGlite();
+    await db.exec(stub);
+    for (const f of readdirSync(dir).sort().filter((f) => f < '0015')) await db.exec(sql(f));
+    await db.exec(`insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000a1', 'old@promote.test');
+      insert into staff (user_id, role, name, perms) values ('00000000-0000-0000-0000-0000000000a1', 'employee', 'Old',
+        '{employees:view,employees:manage,finance:view,finance:edit,catalog:publish,history:view}');`);
+    const perms = async () => (await db.query(`select perms from staff where name = 'Old'`)).rows[0].perms.sort();
+    await db.exec(sql('0015_permission_grid.sql'));
+    expect(await perms()).toEqual(['employees:add', 'employees:delete', 'employees:edit', 'employees:view', 'finance:approve', 'finance:edit', 'finance:view', 'history:view']);
+    await expect(db.exec(`update staff set perms = '{history:add}' where name = 'Old'`)).rejects.toThrow(/staff_perms_valid/);
+    await db.exec(rollback('0015_permission_grid_rollback.sql'));
+    expect(await perms()).toContain('employees:manage');
+    await db.exec(`update staff set perms = '{history:add}' where name = 'Old'`);   // the old rules accept anything again
+  });
 });

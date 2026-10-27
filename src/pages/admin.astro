@@ -116,6 +116,8 @@ Astro.response.headers.set('x-robots-tag', 'noindex');
   .perm th, .perm td { padding: 8px 6px; text-align: center; border-bottom: 1px solid var(--surface-2); }
   .perm th:first-child, .perm td:first-child { text-align: left; }
   .perm input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .perm-off { display: inline-block; opacity: 0.4; cursor: not-allowed; }
+  .perm-off > * { pointer-events: none; }
   .scroll { overflow-x: auto; }
   /* Enquiries (Admin v2 Slice 3) */
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
