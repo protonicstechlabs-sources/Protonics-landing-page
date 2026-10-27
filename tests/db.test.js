@@ -1652,6 +1652,9 @@ describe('admin fixes (migration 0016): Whose on Money and History, Enable/Disab
     await set('{history:view}', { history: 'mine' });
     const actors = (await as('employee', `select distinct actor from audit_log`)).rows.map((r) => r.actor);
     expect(actors).toEqual([ids.employee]);
+    await set('{history:view,employees:view}', { history: 'mine' });   // the employee page follows the same rule
+    expect((await as('employee', 'select employee_profile($1) as p', [ids.founder])).rows[0].p.history).toBeNull();
+    expect(Array.isArray((await as('employee', 'select employee_profile($1) as p', [ids.employee])).rows[0].p.history)).toBe(true);
     await set('{history:view}');
     expect((await as('employee', `select count(distinct actor)::int n from audit_log`)).rows[0].n).toBeGreaterThan(1);
   });
