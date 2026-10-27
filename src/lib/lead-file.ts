@@ -3,6 +3,8 @@
 // Formulas are never run; a cell gives its saved value. Text that a spreadsheet would treat as a formula is
 // defused with a leading apostrophe, so exporting leads later can't run it (CSV injection). Pure: unit-tested.
 
+import { isE164, normalizePhone } from './phone';
+
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 2000;
 export type Lead = { name: string; phone: string; email: string; business: string; notes: string; referral: string };
@@ -130,7 +132,8 @@ export function toLeads(table: string[][], mapping: Partial<Record<Field, string
   const cols = Object.fromEntries(FIELDS.map(([f]) => [f, col(f)])) as Record<Field, number>;
   return body.map((r, i) => {
     const get = (f: Field) => (cols[f] >= 0 ? String(r[cols[f]] ?? '').trim() : '');
-    return { row: i + 2, name: defuse(get('name')), phone: get('phone'), email: get('email').toLowerCase(),
+    const phone = get('phone');   // saved with the country code (E.164); ten digits are read as Indian
+    return { row: i + 2, name: defuse(get('name')), phone: normalizePhone(phone) ?? phone, email: get('email').toLowerCase(),
       business: defuse(get('business')), notes: defuse(get('notes')), referral: defuse(get('referral')) };
   });
 }
@@ -145,7 +148,7 @@ export function checkRows(leads: (Lead & { row: number })[]) {
       : !l.email && !l.phone ? 'No phone or email'
       : l.name.length > 120 || l.business.length > 160 || l.referral.length > 200 || l.notes.length > 20000 ? 'Too long'
       : l.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(l.email) ? 'Email isn’t valid'
-      : l.phone && !/^[0-9+()\s-]{7,20}$/.test(l.phone) ? 'Phone isn’t valid'
+      : l.phone && !isE164(l.phone) ? 'Phone isn’t valid'
       : l.email && byEmail.has(l.email) ? `Same email as row ${byEmail.get(l.email)}`
       : l.phone && phoneKey(l.phone).length >= 7 && byPhone.has(phoneKey(l.phone)) ? `Same phone as row ${byPhone.get(phoneKey(l.phone))}`
       : null;

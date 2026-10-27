@@ -9,6 +9,7 @@ import { PAGE_SIZE, orderEnquiries, pageOf } from '../lib/enquiry-list';
 import { autoMap, checkRows, FIELDS, MAX_BYTES, MAX_ROWS, readLeadFile, toLeads } from '../lib/lead-file';
 import { deadlines, matchesSearch, stageOf } from '../lib/project-view';
 import { ACTIONS, AREAS, MEANING, SCOPED, WHOSE } from '../lib/permissions';
+import { COUNTRIES, dialCode, formatPhone, splitPhone, toE164 } from '../lib/phone';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -331,7 +332,7 @@ async function enquiryPage(id: string) {
     : opts(ENQ_STATUSES, e.status, { class: 'inline', disabled: !edit,
       onchange: async (ev: Event) => { if (await save(upd('enquiries', id, { status: (ev.target as HTMLSelectElement).value }))) again(); } }));
   const reach = h('div', { class: 'row' },
-    e.phone && h('a', { class: 'btn', href: `tel:${e.phone.replace(/[^\d+]/g, '')}` }, `Call ${e.phone}`),
+    e.phone && h('a', { class: 'btn', href: `tel:${e.phone.replace(/[^\d+]/g, '')}` }, `Call ${formatPhone(e.phone)}`),
     e.phone && h('a', { class: 'btn btn--quiet', href: `https://wa.me/${waNumber(e.phone)}`, target: '_blank', rel: 'noopener' },
       'WhatsApp', h('span', { class: 'sr-only' }, ' (opens in a new tab)')),
     e.email && h('a', { class: 'btn btn--quiet', href: `mailto:${e.email}` }, 'Email'),
@@ -436,14 +437,16 @@ function addLeads() {
     h('h3', null, 'Add one lead'),
     h('fieldset', null,
       input({ name: 'name', label: 'Name', required: true, max: 120 }, '', {}),
-      input({ name: 'phone', label: 'Phone', type: 'tel', max: 20 }, '', {}),
+      phoneInput('phone', 'Phone'),
       input({ name: 'email', label: 'Email', type: 'email', max: 254 }, '', {}),
       input({ name: 'business', label: 'Business', max: 160 }, '', {}),
       input({ name: 'referral', label: 'Source (how they found us)', max: 200 }, '', {}),
       input({ name: 'notes', label: 'Notes', type: 'textarea', max: 20000 }, '', {})),
     h('button', { class: 'btn', type: 'submit' }, 'Add lead')), async (f) => {
     if (!f.phone.trim() && !f.email.trim()) return msg('Enter a phone number or an email.');
-    const r = await sendLeads([{ row: 1, ...pick(f) }], 'manual', '', false);
+    const ph = readPhone(f, 'phone');
+    if (ph.problem) return msg(ph.problem);
+    const r = await sendLeads([{ row: 1, ...pick(f), phone: ph.phone ?? '' }], 'manual', '', false);
     if (r && r.rows[0].status === 'ok') { location.hash = '#enquiries'; return; }
     if (r) msg(`Not added: ${PROBLEM_TEXT[r.rows[0].status] ?? r.rows[0].status}.`);
   });
@@ -569,7 +572,7 @@ async function setupProject(e: Row) {
       input({ name: 'access_needed', label: 'Access needed from the client (logins, brand files)', type: 'textarea', max: 1000 }, '', {})),
     h('fieldset', null, h('legend', null, 'Client contact and billing'),
       input({ name: 'contact_name', label: 'Contact for approvals: name', max: 120 }, e.name, {}),
-      input({ name: 'contact_phone', label: 'Contact for approvals: phone', type: 'tel', max: 20 }, e.phone, {}),
+      phoneInput('contact_phone', 'Contact for approvals: phone', e.phone),
       h('div', { class: 'field' }, h('label', { for: 'f-updates' }, 'Send project updates by'),
         opts([['whatsapp', 'WhatsApp'], ['email', 'Email']], 'whatsapp', { id: 'f-updates', name: 'updates_via' })),
       input({ name: 'gst', label: 'GST number (if they need a GST invoice)', max: 15 }, '', {}),
@@ -582,6 +585,8 @@ async function setupProject(e: Row) {
   ), async (f, el) => {
     const q = readQuote(f);
     if (typeof q === 'string') return msg(q);
+    const contact = readPhone(f, 'contact_phone');
+    if (contact.problem) return msg(`Contact for approvals: ${contact.problem}`);
     const terms = can('finance', 'manage') ? readTerms(f) : undefined;
     if (typeof terms === 'string') return msg(terms);
     const data = new FormData(el);
@@ -597,7 +602,7 @@ async function setupProject(e: Row) {
       started_on: f.started_on, target_on: f.target_on,
       resources_price: q.resources, wages_price: q.wages, maintenance_price: q.maintenance, discount_pct: q.discount, terms,
       revision_limit: n('revision_limit'), support_months: n('support_months'), code_owner: f.code_owner,
-      approval_contact: { name: f.contact_name.trim(), phone: f.contact_phone.trim() },
+      approval_contact: { name: f.contact_name.trim(), phone: contact.phone ?? '' },
       extra: { gst: f.gst.trim(), invoice_name: f.invoice_name.trim(), hosting_owner: f.hosting_owner, access_needed: f.access_needed.trim(),
         updates_via: f.updates_via, recurring: 'recurring' in f },
       notes: f.notes.trim(), team,
@@ -700,6 +705,18 @@ const SPECS: Record<string, { area: string; title: string; one: string; fields: 
     { name: 'featured', label: 'Feature on the homepage', type: 'check', need: 'manage' },
   ] },
 };
+
+const COMMON: Row = { 1: 'US', 7: 'RU', 39: 'IT', 44: 'GB', 47: 'NO', 61: 'AU', 212: 'MA', 262: 'RE', 358: 'FI', 590: 'GP', 599: 'CW' };   // codes shared by countries
+function phoneInput(name: string, label: string, value?: string | null, required = false) {
+  const [code, local] = splitPhone(value);
+  const iso = COMMON[code] ?? COUNTRIES.find(([, , c]) => c === code)?.[0] ?? 'IN';
+  return h('div', { class: 'field' }, h('label', { for: `f-${name}` }, label),
+    h('div', { class: 'phone' }, opts(COUNTRIES.map(([i, n, c]) => [i, `${n} (+${c})`] as [string, string]), iso, { name: `${name}_cc`, 'aria-label': `${label}: country code` }),
+      h('input', { id: `f-${name}`, name, type: 'tel', inputmode: 'tel', maxlength: 20, required, value: local })));
+}
+// An empty, optional number is null; otherwise E.164 or what to fix.
+const readPhone = (f: Record<string, string>, name: string) =>
+  (f[name]?.trim() ? toE164(dialCode(f[`${name}_cc`]), f[name]) : { phone: null, problem: null });
 
 function input(f: Field, v: any, refs: Row) {
   const id = `f-${f.name}`;
@@ -1087,6 +1104,7 @@ async function money() {
   const go = (k: string) => { moneyView = k; money(); };
   const VIEWS: Record<string, (m: Money) => Kid> = { dashboard, subscriptions: subscriptionList, payments: paymentList, alerts: alertList, team: teamPay, expenses: expenseList };
   show(h('div', { class: 'row' }, h('h2', null, 'Money'), h('span', { class: 'tag' }, 'Provisional: accounting rules pending')),
+    scopeNote('finance', 'Showing the money of projects you’re on.'),
     h('nav', { class: 'chips', 'aria-label': 'Money sections' }, views.map(([k, l]) =>
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(moneyView === k), onclick: () => go(k) }, l))),
     VIEWS[moneyView](m));
@@ -1287,27 +1305,35 @@ function clientForm(m: Money, c: Row = {}): Kid {
       input({ name: 'name', label: 'Name', required: true, max: 120 }, c.name, {}),
       input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
       input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
-      input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
+      phoneInput('phone', 'Phone', c.phone),
       input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {})),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
       c.id && can('clients', 'delete') && btn('Delete', async () => {
         if (confirm('Delete this client? Only possible while they have no projects or subscriptions.') && (await save(sb.from('customers').delete().eq('id', c.id).select()))) location.hash = '#clients';
       }))),
   async (f) => {
-    const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
+    const ph = readPhone(f, 'phone');
+    if (ph.problem) return msg(ph.problem);
+    const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: ph.phone, notes: f.notes.trim() || null };
     const saved = await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select());
     if (!saved) return;
     if (c.id) clientsPanel(c.id); else location.hash = `#clients/${saved[0].id}`;
   })];
 }
 
-// Record a customer payment or refund: on a project page (one project) or a client page (choose the project).
-function paymentForm(projects: Row[], done: () => unknown) {
+// Record a customer payment or refund: on a project page (one project), a client page (choose the project), or
+// Money → Payments (choose the client, then one of their projects).
+function paymentForm(projects: Row[], done: () => unknown, clients?: Row[]) {
+  const choices = (list: Row[]) => [['', 'Choose…'], ...list.map((p) => [p.id, p.title] as [string, string])].map(([v, l]) => h('option', { value: v }, l));
+  const project = opts([['', 'Choose…'], ...projects.map((p) => [p.id, p.title] as [string, string])], '', { id: 'f-pay-proj', name: 'project_id', required: true });
   return onSubmit(h('form', { class: 'form', novalidate: true },
     h('h4', null, 'Record a payment or refund'),
     h('fieldset', null,
-      projects.length > 1 && h('div', { class: 'field' }, h('label', { for: 'f-pay-proj' }, 'Project'),
-        opts([['', 'Choose…'], ...projects.map((p) => [p.id, p.title] as [string, string])], '', { id: 'f-pay-proj', name: 'project_id', required: true })),
+      clients && h('div', { class: 'field' }, h('label', { for: 'f-pay-client' }, 'Client'),
+        opts([['', 'Choose…'], ...clients.map((c) => [c.id, c.business ? `${c.name} (${c.business})` : c.name] as [string, string])], '', {
+          id: 'f-pay-client', required: true, onchange: (e: Event) => fill(project, ...choices(projects.filter((p) => p.customer_id === (e.target as HTMLSelectElement).value))),
+        })),
+      (clients || projects.length > 1) && h('div', { class: 'field' }, h('label', { for: 'f-pay-proj' }, 'Project'), project),
       h('div', { class: 'field' }, h('label', { for: 'f-kind' }, 'Type'), opts([['payment', 'Payment received'], ['refund', 'Refund paid out']], 'payment', { id: 'f-kind', name: 'kind' })),
       input({ name: 'amount', label: 'Amount (₹)', required: true }, '', {}),
       h('div', { class: 'field' }, h('label', { for: 'f-method' }, 'Method'), opts([['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['payment_link', 'Payment link'], ['gateway', 'Payment gateway (not set up yet)']], 'upi', { id: 'f-method', name: 'method' })),
@@ -1481,8 +1507,11 @@ function paymentList(m: Money) {
         }, false) : h('p', { class: 'muted' }, 'Nothing new to import.'));
     } })),
     preview);
-  return h('section', { class: 'stack' }, h('h3', null, 'Customer payments'),
-    h('p', { class: 'muted' }, 'Subscription payments are recorded on the subscription’s dues.'),
+  const adding = h('div');
+  return h('section', { class: 'stack' }, h('div', { class: 'row' }, h('h3', null, 'Customer payments'),
+      can('finance', 'add') && m.projects.length > 0 && btn('Add payment', () => fill(adding, paymentForm(m.projects, money, m.customers.filter((c) => m.projects.some((p) => p.customer_id === c.id)))), false)),
+    adding,
+    h('p', { class: 'muted' }, 'Record payments one at a time here, or import a statement below. Subscription payments are recorded on the subscription’s dues.'),
     table(['Date', 'For', 'Type', 'Method', 'Reference', 'Recorded', 'Amount'],
       m.payments.map((p) => [p.paid_on, payFor(m, p), cap(p.kind), cap(p.method), p.reference ?? '', p.source === 'import' ? 'Imported' : 'By hand', inr(p.amount)])),
     importer);
@@ -1961,7 +1990,7 @@ async function history() {
     staffNames(),
   ]);
   if (error) return msg(why(error.message));
-  show(h('h2', null, 'History'), h('p', { class: 'muted' }, 'The latest 200 changes, newest first.'), empty(data, 'Nothing recorded yet.'),
+  show(h('h2', null, 'History'), h('p', { class: 'muted' }, 'The latest 200 changes, newest first.'), scopeNote('history', 'Showing your own changes.'), empty(data, 'Nothing recorded yet.'),
     data.map((a: Row) => h('div', { class: 'item' },
       h('div', { class: 'row' }, h('strong', null, `${VERB[a.action]} ${ENTITY[a.entity] ?? a.entity}`), h('span', { class: 'muted' }, when(a.at))),
       h('span', null, `By ${who[a.actor] ?? (a.actor ? 'a staff member' : 'the system')}`),

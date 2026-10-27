@@ -40,6 +40,9 @@ export const COUNTRIES: [string, string, string][] = (
   'VN:Vietnam:84|WF:Wallis and Futuna:681|EH:Western Sahara:212|YE:Yemen:967|ZM:Zambia:260|ZW:Zimbabwe:263'
 ).split('|').map((c) => c.split(':') as [string, string, string]);
 
+// The picker sends a country (ISO code); India when missing or unknown.
+export const dialCode = (iso: string | null | undefined) => COUNTRIES.find(([i]) => i === iso)?.[2] ?? '91';
+
 export const isE164 = (s: string) => /^\+[1-9]\d{7,14}$/.test(s) && (!s.startsWith('+91') || s.length === 13);
 
 // The picker's code and the typed number → "+<code><number>". A trunk 0 ("098400…") is dropped.

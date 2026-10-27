@@ -1,4 +1,5 @@
 // Form parsing shared by the API routes. Pure, so it is unit-tested without a server.
+import { dialCode, toE164 } from './phone';
 import { z } from 'astro/zod';
 import { istToIso, meetingRange } from './meeting';
 export { istToIso, meetingRange };
@@ -25,7 +26,7 @@ export const enquirySchema = z.object({
   name: text(120).min(1, 'Please enter your name.'),
   business: text(160).optional().default(''),
   email,
-  phone: z.string().trim().regex(/^[0-9+()\s-]{7,20}$/, 'Enter a phone number with 7 to 20 digits.'),
+  phone: z.string().regex(/^\+[1-9]\d{7,14}$/, 'Enter a phone number.'),   // E.164, joined in parseEnquiry
   offering_ids: z.array(z.string().uuid('Please choose services from the list.')).max(30).default([]),
   description: text(4000).optional().default(''),
   requirements: text(4000).min(1, 'Please list your requirements.'),
@@ -74,11 +75,15 @@ export const privacyRequestSchema = z.object({
 const BLANK = { name: '', email: '', phone: '', requirements: '' };
 
 export function parseEnquiry(form: FormData) {
+  // The country picker and the number become one E.164 phone (D113); its own message says what to fix.
+  const ph = toE164(dialCode(form.get('phone_cc') as string | null), String(form.get('phone') ?? ''));
   const r = enquirySchema.safeParse({
-    ...BLANK, ...Object.fromEntries(form),
+    ...BLANK, ...Object.fromEntries(form), phone: ph.phone,
     offering_ids: form.getAll('offering_ids').map(String),
   });
-  return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
+  const phone = ph.problem ? { phone: ph.problem } : {};
+  if (r.success && !ph.problem) return { ok: true as const, data: r.data };
+  return { ok: false as const, errors: { ...(r.success ? {} : fieldErrors(r.error)), ...phone } };
 }
 
 export function parseReview(form: FormData) {
