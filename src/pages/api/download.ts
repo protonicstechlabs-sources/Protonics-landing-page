@@ -9,9 +9,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!(await verifiedCustomer(request))) return json({ error: 'Please log in first.' }, 401);
 
   const { offering_id } = (await request.json()) as { offering_id?: string };
-  const { data: product } = await db.from('offerings').select('id, action, publish_at, downloads_at').eq('id', offering_id).single();
+  const { data: product } = await db.from('offerings').select('id, action, enabled, publish_at, downloads_at').eq('id', offering_id).single();
   const now = Date.now();
-  const open = product && product.action === 'download' && product.publish_at && Date.parse(product.publish_at) <= now
+  const open = product && product.enabled && product.action === 'download' && product.publish_at && Date.parse(product.publish_at) <= now
     && product.downloads_at && Date.parse(product.downloads_at) <= now;
   if (!open) return json({ error: 'Downloads for this product are not open yet.' }, 403);
 

@@ -1,11 +1,14 @@
-// Payment schedule, trial and refund maths (REQUIREMENTS §20–21). Pure, shared by /admin and tests.
+// Payment schedule, trial and refund maths (REQUIREMENTS §20–21; service terms D112). Pure, shared by /admin and tests.
 // Amounts are integers in paise; dates are 'YYYY-MM-DD' (India has one time zone, so plain dates are safe).
 
-export type Terms = { trial: boolean; trialDays?: number; advancePct?: number; balanceDays?: number };
+// Services: Resources in advance, 5% of the quote after design approval, the balance after the trial.
+// Products (service: false): the normal policy, an advance % before work and the balance after delivery.
+export type Terms = { service?: boolean; trialDays?: number; advancePct?: number; balanceDays?: number };
 export type Stage = { key: string; label: string; pct: number; amount: number; due_on?: string };
+type Dates = { delivered_on?: string | null; resources_price?: number | null };
 
-// The confirmed trial/refund policy: 20% to start, 30% at design approval, 50% within 5 days after a 14-day trial.
-export const TRIAL_TERMS: Terms = { trial: true, trialDays: 14, balanceDays: 5 };
+export const SERVICE_TERMS: Terms = { service: true, trialDays: 14, balanceDays: 5 };
+export const DESIGN_PCT = 5;
 
 export function addDays(date: string, days: number) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -20,50 +23,50 @@ export function addMonths(date: string, months: number) {
   return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10);
 }
 
-// Percent splits rounded to the paisa; the last stage takes the remainder so stages always sum to the total.
-function split(total: number, parts: [string, string, number][]): Stage[] {
-  let used = 0;
-  return parts.map(([key, label, pct], i) => {
-    const amount = i === parts.length - 1 ? total - used : Math.round((total * pct) / 100);
-    used += amount;
-    return { key, label, pct, amount };
-  });
-}
+const pctOf = (amount: number, total: number) => (total ? Math.round((amount * 1000) / total) / 10 : 0);
+const fivePct = (total: number) => Math.round((total * DESIGN_PCT) / 100);
 
-export function schedule(total: number, terms: Terms, dates: { delivered_on?: string | null } = {}): Stage[] {
+export function schedule(total: number, terms: Terms, p: Dates = {}): Stage[] {
   const balanceDays = terms.balanceDays ?? 5;
-  if (terms.trial) {
-    const stages = split(total, [['start', 'Approval to start', 20], ['design', 'Design approval', 30], ['balance', 'Balance after the trial', 50]]);
-    if (dates.delivered_on) stages[2].due_on = addDays(dates.delivered_on, (terms.trialDays ?? 14) + balanceDays);
-    return stages;
+  if (terms.service) {
+    const resources = Math.min(p.resources_price ?? 0, total);
+    const design = Math.min(fivePct(total), total - resources);
+    const stages: Stage[] = [
+      { key: 'resources', label: 'Resources, in advance', pct: pctOf(resources, total), amount: resources },
+      { key: 'design', label: `${DESIGN_PCT}% after design approval`, pct: pctOf(design, total), amount: design },
+      { key: 'balance', label: 'Balance after the trial', pct: pctOf(total - resources - design, total), amount: total - resources - design },
+    ];
+    if (p.delivered_on) stages[2].due_on = addDays(p.delivered_on, (terms.trialDays ?? 14) + balanceDays);
+    return stages.filter((s) => s.amount > 0 || s.key === 'balance');
   }
   const adv = terms.advancePct ?? 0;
-  const stages = split(total, [['advance', 'Advance before work starts', adv], ['balance', 'Balance after delivery', 100 - adv]]);
-  if (dates.delivered_on) stages[1].due_on = addDays(dates.delivered_on, balanceDays);
+  const advance = Math.round((total * adv) / 100);
+  const stages: Stage[] = [
+    { key: 'advance', label: 'Advance before work starts', pct: adv, amount: advance },
+    { key: 'balance', label: 'Balance after delivery', pct: 100 - adv, amount: total - advance },
+  ];
+  if (p.delivered_on) stages[1].due_on = addDays(p.delivered_on, balanceDays);
   return stages.filter((s) => s.pct > 0);
 }
 
 export const trialEndsOn = (deliveredOn: string, terms: Terms) => addDays(deliveredOn, terms.trialDays ?? 14);
 
-// Customer rejects during the trial: 20% back within a month, another 20% at a month and a week; 10% of the
-// total project cost is kept (REQUIREMENTS §20). Assumes the 50% due before delivery was paid.
-export function refundPlan(total: number, rejectedOn: string) {
-  const [start, design] = schedule(total, TRIAL_TERMS);
-  const refund = start.amount;
-  const firstDue = addMonths(rejectedOn, 1);
-  const paid = start.amount + design.amount;
-  return {
-    paid,
-    refunds: [{ amount: refund, due_on: firstDue }, { amount: refund, due_on: addDays(firstDue, 7) }],
-    returned: refund * 2,
-    retained: paid - refund * 2,
-  };
+// A service rejected during the trial is stopped and revoked; only the 5% is refunded, within one month.
+// Resources are not refunded, and the balance (due after the trial) is not owed.
+export const refundPlan = (total: number, rejectedOn: string) => ({ refund: fivePct(total), due_on: addMonths(rejectedOn, 1) });
+
+// The quote is Resources + Wages + Maintenance; the discount comes off the total. The 5% and Resources must fit.
+export function quote(q: { resources: number; wages: number; maintenance: number; discountPct: number }) {
+  const quoted = q.resources + q.wages + q.maintenance;
+  const final = finalAmount(quoted, q.discountPct);
+  const problem = q.resources + fivePct(final) > final ? 'Resources and the 5% are more than the final amount. Lower Resources or the discount.' : null;
+  return { quoted, final, problem };
 }
 
 // Where a project stands, given what has been paid (net of refunds).
-export function progress(total: number, terms: Terms, paid: number, dates: { delivered_on?: string | null } = {}) {
+export function progress(total: number, terms: Terms, paid: number, p: Dates = {}) {
   let cumulative = 0;
-  for (const s of schedule(total, terms, dates)) {
+  for (const s of schedule(total, terms, p)) {
     cumulative += s.amount;
     if (paid < cumulative) return { paid, next: s.key, nextLabel: s.label, dueNow: cumulative - paid, due_on: s.due_on ?? null, outstanding: total - paid };
   }
@@ -136,7 +139,7 @@ export function parsePaymentsCsv(text: string, projects: { id: string; title: st
   });
 }
 
-// Project setup (Admin v2 FR-303, FR-604): the final amount the 20/30/50 stages use. Same rounding as the
+// Project setup (Admin v2 FR-303, FR-604): the final amount the payment stages use. Same rounding as the
 // database check projects_final_price (to the paisa).
 export const finalAmount = (quoted: number, discountPct: number) => quoted - Math.round((quoted * discountPct) / 100);
 

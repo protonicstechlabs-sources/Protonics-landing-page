@@ -4,6 +4,7 @@ import Req from './Req.astro';
 import type { Category, Offering } from '../lib/db';
 import { site, waLink } from '../lib/site';
 import Consent from './Consent.astro';
+import { COUNTRIES } from '../lib/phone';
 
 interface Props { categories: Category[]; offerings: Offering[]; selected?: string[] }
 const { categories, offerings, selected = [] } = Astro.props;
@@ -23,7 +24,12 @@ const wa = waLink();
     <div class="field"><label for="f-name">Your name <Req /></label><input id="f-name" name="name" autocomplete="name" required maxlength="120"></div>
     <div class="field"><label for="f-biz">Business name</label><input id="f-biz" name="business" autocomplete="organization" maxlength="160"></div>
     <div class="field"><label for="f-email">Email <Req /></label><input id="f-email" name="email" type="email" autocomplete="email" spellcheck="false" required maxlength="254"></div>
-    <div class="field"><label for="f-phone">Phone <Req /></label><input id="f-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20"></div>
+    <div class="field"><label for="f-phone">Phone <Req /></label>
+      <div class="phone">
+        <select name="phone_cc" aria-label="Country code">{COUNTRIES.map(([iso, name, code]) => <option value={iso} selected={iso === 'IN'}>{name} (+{code})</option>)}</select>
+        <input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" required maxlength="20">
+      </div>
+    </div>
   </fieldset>
 
   <fieldset data-step>
@@ -167,11 +173,12 @@ const wa = waLink();
 
   // The review: everything entered, the meeting as a 30-minute slot, and Edit next to every field except the email.
   const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() || '—';
+  const phoneCode = () => (form.elements.namedItem('phone_cc') as HTMLSelectElement).selectedOptions[0].text.replace(/^.*\((\+\d+)\)$/, '$1');
   function fill() {
     const services = [...form.querySelectorAll<HTMLInputElement>('[name="offering_ids"]:checked')].map((i) => i.closest('label')!.textContent!.trim());
     const type = $('[name="meeting_type"]:checked');
     const rows: [string, [string, string, string | null][]][] = [
-      ['About you', [['Your name', value('name'), '#f-name'], ['Business name', value('business'), '#f-biz'], ['Email', value('email'), null], ['Phone', value('phone'), '#f-phone']]],
+      ['About you', [['Your name', value('name'), '#f-name'], ['Business name', value('business'), '#f-biz'], ['Email', value('email'), null], ['Phone', `${phoneCode()} ${value('phone')}`, '#f-phone']]],
       ['What you need', [['Services or products', services.join(', ') || '—', '[name="offering_ids"]'], ['Describe the problem', value('description'), '#f-desc'],
         ['Requirements', value('requirements'), '#f-req'], ['Urgent', $('#f-urgent').checked ? 'Yes' : 'No', '#f-urgent']]],
       ['Meeting', [['Meeting type', type.closest('label')!.textContent!.trim(), '[name="meeting_type"]:checked'],
@@ -258,6 +265,9 @@ const wa = waLink();
 </script>
 
 <style is:global>
+  /* Country code + number; the database keeps "+<code><number>" (D113). */
+  .phone { display: grid; grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr); gap: 8px; }
+  .phone select { min-width: 0; }
   .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .progress span { height: 6px; background: var(--surface-2); transition: background-color 300ms; }
   .progress span.on { background: var(--accent); }

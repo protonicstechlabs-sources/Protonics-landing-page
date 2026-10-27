@@ -11,7 +11,7 @@ export type Offering = {
   action: 'enquiry' | 'waitlist' | 'download'; images: string[]; featured: boolean; sort: number; downloads_at: string | null;
 };
 export type WorkPost = { id: string; slug: string; title: string; body: string; images: string[]; offering_id: string | null; featured: boolean };
-export type Review = { id: string; name: string; rating: number; body: string; label: 'client' | 'verified' | 'public'; work_post_id: string | null; offering_id: string | null; created_at: string };
+export type Review = { id: string; name: string; rating: number; body: string; label: 'client' | 'verified' | 'public'; work_post_id: string | null; offering_id: string | null; created_at: string; featured: boolean };
 
 export const configured = Boolean(env.SUPABASE_URL && env.SUPABASE_ANON_KEY);
 const opts = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -64,7 +64,7 @@ export async function work(): Promise<WorkPost[]> {
 
 export async function reviews(): Promise<Review[]> {
   if (!configured) return [];
-  return keep('reviews', () => publicDb().from('public_reviews').select('*').order('created_at', { ascending: false }).then(must<Review[]>)).catch(orElse('reviews', []));
+  return keep('reviews', () => publicDb().from('public_reviews').select('*').order('featured', { ascending: false }).order('created_at', { ascending: false }).then(must<Review[]>)).catch(orElse('reviews', []));
 }
 
 export async function hasFiles(offeringId: string) {

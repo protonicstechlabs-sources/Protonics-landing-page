@@ -35,8 +35,8 @@ describe('reading lead files (Admin v2 addendum: import)', () => {
   it('defuses text that a spreadsheet would run as a formula, but keeps phone numbers', () => {
     const t = parseCsv(fixture('leads.csv').toString('utf8'));
     const leads = toLeads(t, autoMap(t[0]));
-    expect(leads[5]).toMatchObject({ name: "'=HYPERLINK(\"http://x\")", business: "'@risky", notes: "'-2+3", phone: '98400 33333' });
-    expect(leads[2].phone).toBe('+91-98400-11111');
+    expect(leads[5]).toMatchObject({ name: "'=HYPERLINK(\"http://x\")", business: "'@risky", notes: "'-2+3", phone: '+919840033333' });
+    expect(leads[2].phone).toBe('+919840011111');   // saved with the country code (E.164)
   });
 
   it('checks rows before sending: name, a contact, formats, duplicates inside the file', () => {
@@ -44,6 +44,11 @@ describe('reading lead files (Admin v2 addendum: import)', () => {
     const checked = checkRows(toLeads(t, autoMap(t[0])));
     expect(checked.map((r) => [r.row, r.problem])).toEqual([
       [2, null], [3, null], [4, 'Same phone as row 2'], [5, 'No name'], [6, 'Email isn’t valid'], [7, null]]);
+  });
+
+  it('a phone that can’t be read with a country code is flagged before sending', () => {
+    const [r] = checkRows(toLeads([['Name', 'Phone'], ['A', '1234567']], { name: 'Name', phone: 'Phone' }));
+    expect(r.problem).toBe('Phone isn’t valid');
   });
 
   it('caps a file at 2,000 rows', () => {

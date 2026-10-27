@@ -12,10 +12,10 @@ export type Deadline = { label: string; on: string; overdue: boolean };
 // `paid` is null for people who can't see Money: then no payment dates are shown.
 export function deadlines(p: Row, today: string, paid: number | null): Deadline[] {
   const open = !isClosed(p.status) && !isDone(p.status);
-  const t: Terms = p.terms ?? { trial: false };
+  const t: Terms = p.terms ?? { service: false };
   const out: Deadline[] = [];
   if (p.target_on && !p.delivered_on) out.push({ label: 'Target delivery', on: p.target_on, overdue: open && today > p.target_on });
-  if (t.trial && p.delivered_on) {
+  if (t.service && p.delivered_on) {
     const end = trialEndsOn(p.delivered_on, t);
     out.push({ label: 'Trial ends', on: end, overdue: ['trial', 'delivered'].includes(p.status) && today > end });
   }

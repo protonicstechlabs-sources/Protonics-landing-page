@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deadlines, matchesSearch, stageOf } from '../src/lib/project-view';
 
-const trial = { trial: true, trialDays: 14, balanceDays: 5 };
+const trial = { service: true, trialDays: 14, balanceDays: 5 };
 
 describe('project progress and deadlines (Admin v2 Addendum 2: Projects and Clients tabs)', () => {
   it('places a status on the five-stage track; older statuses map onto it, cancelled ones are off it', () => {

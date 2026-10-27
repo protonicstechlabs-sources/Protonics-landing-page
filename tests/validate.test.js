@@ -10,7 +10,7 @@ const when = (hoursAhead) => {
 };
 const meet = (h) => ({ meeting_date: when(h).date, meeting_time: when(h).time });
 const call = (h) => ({ call_date: when(h).date, call_time: when(h).time });
-const base = { name: 'Meena', email: 'Meena@Example.com', phone: '+91 98765 43210', meeting_type: 'call', requirements: 'A booking bot on WhatsApp',
+const base = { name: 'Meena', email: 'Meena@Example.com', phone_cc: 'IN', phone: '98765 43210', meeting_type: 'call', requirements: 'A booking bot on WhatsApp',
   ...meet(48), consent: 'on' };
 
 describe('enquiry form', () => {
@@ -21,6 +21,13 @@ describe('enquiry form', () => {
     expect(r.data.offering_ids).toHaveLength(2);
     expect(r.data.email).toBe('meena@example.com');
     expect(r.data.requirements).toBe('A booking bot on WhatsApp');
+    expect(r.data.phone).toBe('+919876543210');   // saved with the country code (E.164)
+  });
+  it('the phone takes the picked country code, or a full international number', () => {
+    expect(parseEnquiry(fd({ ...base, phone_cc: 'GB', phone: '7911 123456' })).data.phone).toBe('+447911123456');
+    expect(parseEnquiry(fd({ ...base, phone_cc: 'GB', phone: '+91 98765 43210' })).data.phone).toBe('+919876543210');
+    expect(parseEnquiry(fd({ ...base, phone_cc: undefined, phone: '98765 43210' })).data.phone).toBe('+919876543210');   // India by default
+    expect(parseEnquiry(fd({ ...base, phone: '98765 4321' })).errors).toEqual({ phone: 'An Indian number has 10 digits.' });
   });
   it('needs a name, a valid email and phone', () => {
     const r = parseEnquiry(fd({ ...base, name: ' ', email: 'x', phone: '12' }));
@@ -169,7 +176,7 @@ describe('missing fields (audit 22 Oct)', () => {
   it('a request with fields left out gets the same plain messages, never raw validator text', () => {
     const enq = parseEnquiry(fd({ consent: 'on' })).errors;
     const rev = parseReview(fd({ consent: 'on' })).errors;
-    expect(enq).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', phone: 'Enter a phone number with 7 to 20 digits.' });
+    expect(enq).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', phone: 'Enter a phone number.' });
     expect(rev).toMatchObject({ name: 'Please enter your name.', email: 'Enter a valid email address.', body: 'Please write a few words.' });
     expect(JSON.stringify([enq, rev])).not.toMatch(/Invalid input/);
   });
