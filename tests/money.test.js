@@ -1,4 +1,4 @@
-// REQUIREMENTS §20–21, service terms from 28 Oct (DECISIONS D112). Test-first. All amounts in paise.
+// REQUIREMENTS §20–21, service terms from 27 Oct (DECISIONS D112). Test-first. All amounts in paise.
 import { describe, expect, it } from 'vitest';
 import { addMonths, inr, parsePaymentsCsv, progress, quote, refundPlan, schedule, SERVICE_TERMS, toPaise } from '../src/lib/money';
 

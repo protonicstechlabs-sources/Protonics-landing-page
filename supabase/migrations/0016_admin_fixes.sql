@@ -1,4 +1,4 @@
--- Admin fixes (28 Oct, Sai). Every box in the employee grid has a meaning the database checks; Whose on Money and
+-- Admin fixes (27 Oct, Sai). Every box in the employee grid has a meaning the database checks; Whose on Money and
 -- History; Enable/Disable for services and products; client portal access on or off; phone numbers in E.164 form;
 -- service payment terms (Resources in advance, 5% at design approval, the balance after the trial).
 -- Safe to run before the merge: nobody loses a right, and the old admin keeps saving.
