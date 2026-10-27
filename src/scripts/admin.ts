@@ -1075,7 +1075,7 @@ async function loadMoney(): Promise<Money | null> {
     sb.from('dues').select('*').order('due_on', { ascending: false }),
     sb.from('alerts').select('*').order('created_at', { ascending: false }).limit(100),
     sb.from('billing_tasks').select('*').order('created_at', { ascending: false }).limit(200),
-    sb.from('customer_labels').select('*'),
+    sb.rpc('customer_labels'),
     sb.from('app_settings').select('*'),
     sb.from('staff').select('user_id, name, active, deleted_at').order('name'),
     sb.from('project_team').select('*'),

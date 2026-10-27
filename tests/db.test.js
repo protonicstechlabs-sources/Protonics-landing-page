@@ -592,10 +592,18 @@ describe('recurring billing and overdue (slice 11)', () => {
     expect((await db.query(`select paid_on from dues where id = $1`, [due])).rows[0].paid_on).toBeNull();
   });
   it('labels: customers who missed a due date have no good history; only finance staff see labels', async () => {
-    const { rows } = await as('founder', `select id, verified, good_history from customer_labels where id in ($1, $2) order by id`, [C, C2]);
+    const { rows } = await as('founder', `select id, verified, good_history from customer_labels() where id in ($1, $2) order by id`, [C, C2]);
     expect(rows.map((r) => r.good_history)).toEqual([false, false]);
     expect(rows.every((r) => r.verified === false)).toBe(true);
-    expect((await as('employee', `select * from customer_labels`)).rows).toHaveLength(0);
+    expect((await as('employee', `select * from customer_labels()`)).rows).toHaveLength(0);
+  });
+  it('labels are not exposed: anon is refused, a customer gets nothing, and no public view reads auth.users (0017)', async () => {
+    expect(await fails(as('anon', `select * from customer_labels()`))).toMatch(/permission denied/);
+    expect((await as('customer', `select * from customer_labels()`)).rows).toHaveLength(0);
+    const views = await db.query(`select distinct v.relname from pg_depend d join pg_rewrite r on r.oid = d.objid
+      join pg_class v on v.oid = r.ev_class join pg_namespace n on n.oid = v.relnamespace
+      where d.refobjid = 'auth.users'::regclass and n.nspname = 'public'`);
+    expect(views.rows).toEqual([]);
   });
   it('only the server can run the billing check or read the email queue', async () => {
     expect(await as('service', `select billing_tick(null) as r`).then((r) => r.rows[0].r)).toHaveProperty('dues_created');

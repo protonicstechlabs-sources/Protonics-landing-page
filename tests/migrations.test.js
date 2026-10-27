@@ -53,6 +53,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await db.exec(sql('0014_team.sql'));
     await db.exec(sql('0015_permission_grid.sql'));
     await db.exec(sql('0016_admin_fixes.sql'));
+    await db.exec(sql('0017_customer_labels_private.sql'));
     const after = await snapshot();
     expect(after.map((p) => [p.title, p.status, p.legacy_status])).toEqual([
       ['p-active', 'approved', 'active'], ['p-cancelled', 'refund_requested', 'cancelled'], ['p-delivered', 'trial', 'delivered'],
@@ -64,6 +65,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await expect(db.exec(`insert into customers (name, email) values ('Dup', 'A@SHOP.test')`)).rejects.toThrow(/customers_email/);
 
     // Rollbacks: 0013's, then 0011's, bring the old statuses and rules back.
+    await db.exec(rollback('0017_customer_labels_private_rollback.sql'));
     await db.exec(rollback('0016_admin_fixes_rollback.sql'));
     await db.exec(rollback('0015_permission_grid_rollback.sql'));
     await db.exec(rollback('0014_team_rollback.sql'));
