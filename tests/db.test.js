@@ -411,8 +411,8 @@ describe('money (slice 10)', () => {
   beforeAll(async () => {
     await db.query(`update staff set perms = '{reviews:view,reviews:approve}' where user_id = $1`, [ids.employee]);
     await as('founder', `insert into customers (id, name, business, email) values ($1, 'Meena', 'Cafe', 'meena@example.com')`, [C]);
-    await as('founder', `insert into projects (id, customer_id, title, agreed_price, terms) values ($1, $2, 'Website', 2000000, '{"trial": true, "trialDays": 14, "balanceDays": 5}'),
-      ($3, $2, 'Other job', 500000, '{"trial": false, "advancePct": 40, "balanceDays": 5}')`, [P, C, P2]);
+    await as('founder', `insert into projects (id, customer_id, title, agreed_price, terms) values ($1, $2, 'Website', 2000000, '{"service": true, "trialDays": 14, "balanceDays": 5}'),
+      ($3, $2, 'Other job', 500000, '{"service": false, "advancePct": 40, "balanceDays": 5}')`, [P, C, P2]);
     await as('founder', `insert into assignments (project_id, staff_id, fee) values ($1, $2, 300000)`, [P, ids.employee]);
   });
 
@@ -460,14 +460,16 @@ describe('money (slice 10)', () => {
     expect(await fails(as('employee', `insert into customers (name) values ('X')`))).toMatch(/row-level security/);
     await db.query(`update staff set perms = array_remove(array_remove(perms, 'finance:view'), 'projects:view') where user_id = $1`, [ids.employee]);
   });
-  it('only founders change a service’s payment policy; existing project terms never change with it', async () => {
+  it('only Money Manage changes a service’s payment policy; existing project terms never change with it', async () => {
     const live = (await db.query(`select id from offerings where slug = 'live-svc'`)).rows[0].id;
-    await db.query(`update staff set perms = perms || '{catalog:view,catalog:edit}' where user_id = $1`, [ids.employee]);
-    expect(await fails(as('employee', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": false, "advancePct": 30}')`, [live]))).toMatch(/row-level security/);
-    await as('cofounder', `insert into offering_policies (offering_id, policy) values ($1, '{"trial": true, "trialDays": 21, "balanceDays": 5}')`, [live]);
+    await db.query(`update staff set perms = perms || '{catalog:view,catalog:edit,finance:view,finance:edit}' where user_id = $1`, [ids.employee]);
+    expect(await fails(as('employee', `insert into offering_policies (offering_id, policy) values ($1, '{"service": false, "advancePct": 30}')`, [live]))).toMatch(/row-level security/);
+    await as('cofounder', `insert into offering_policies (offering_id, policy) values ($1, '{"service": true, "trialDays": 21, "balanceDays": 5}')`, [live]);
     expect((await as('founder', `select terms->>'trialDays' as d from projects where id = $1`, [P])).rows[0].d).toBe('14');
     expect(await fails(as('cofounder', `update offering_policies set policy = '{"trialDays": 900}' where offering_id = $1`, [live]))).toMatch(/check/);
-    await db.query(`update staff set perms = array_remove(perms, 'catalog:edit') where user_id = $1`, [ids.employee]);
+    await db.query(`update staff set perms = perms || '{finance:manage}' where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `update offering_policies set policy = '{"service": true, "trialDays": 10, "balanceDays": 5}' where offering_id = $1 returning offering_id`, [live])).rows).toHaveLength(1);
+    await db.query(`update staff set perms = '{reviews:view,reviews:approve,catalog:view}' where user_id = $1`, [ids.employee]);
   });
   it('service payment terms are hidden from visitors and customers', async () => {
     expect(await fails(as('anon', `select payment_policy from offerings`))).toMatch(/does not exist/);
@@ -475,13 +477,15 @@ describe('money (slice 10)', () => {
     expect((await as('customer', `select * from offering_policies`)).rows).toHaveLength(0);
     expect((await as('employee', `select * from offering_policies`)).rows).toHaveLength(1);
   });
-  it('an employee with finance rights can’t set or change payment terms', async () => {
+  it('without Money Manage nobody sets or changes payment terms; new projects get the service terms', async () => {
     await db.query(`update staff set perms = perms || '{finance:view,finance:add,finance:edit,projects:view,projects:add,projects:edit}' where user_id = $1`, [ids.employee]);
-    const r = await as('employee', `insert into projects (customer_id, title, terms) values ($1, 'Sneaky', '{"trial": false, "advancePct": 1}') returning terms`, [C]);
-    expect(r.rows[0].terms).toEqual({ trial: true, trialDays: 14, balanceDays: 5 });
-    expect(await fails(as('employee', `update projects set terms = '{"trial": false, "advancePct": 1}' where id = $1`, [P]))).toMatch(/only_founders_change_policy/);
+    const r = await as('employee', `insert into projects (customer_id, title, terms) values ($1, 'Sneaky', '{"service": false, "advancePct": 1}') returning terms`, [C]);
+    expect(r.rows[0].terms).toEqual({ service: true, trialDays: 14, balanceDays: 5 });
+    expect(await fails(as('employee', `update projects set terms = '{"service": false, "advancePct": 1}' where id = $1`, [P]))).toMatch(/not_allowed/);
     expect((await as('employee', `update projects set notes = 'ok' where id = $1 returning id`, [P])).rows).toHaveLength(1);
-    expect(await fails(as('founder', `update projects set terms = '{"trial": true, "trialDays": 0}' where id = $1`, [P]))).toMatch(/check/);
+    expect(await fails(as('founder', `update projects set terms = '{"service": true, "trialDays": 0}' where id = $1`, [P]))).toMatch(/check/);
+    await db.query(`update staff set perms = perms || '{finance:manage}' where user_id = $1`, [ids.employee]);
+    expect((await as('employee', `update projects set terms = '{"service": true, "trialDays": 30, "balanceDays": 5}' where id = $1 returning id`, [P])).rows).toHaveLength(1);
     await db.query(`update staff set perms = '{reviews:view,reviews:approve}' where user_id = $1`, [ids.employee]);
   });
   it('every money change is in the history', async () => {
@@ -645,7 +649,7 @@ describe('emails, reports and analytics (slice 12)', () => {
     const other = '00000000-0000-0000-0000-000000000009';
     await Q(`insert into auth.users (id, email) values ($1, 'e2@promote.test')`, [other]);
     await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'E2')`, [other]);
-    expect(await fails(as('employee', `update staff set report = 'complete' where user_id = $1`, [other]))).toMatch(/only_founders_set_reports/);
+    expect(await fails(as('employee', `update staff set report = 'complete' where user_id = $1`, [other]))).toMatch(/not_allowed/);   // needs Employees Approve (0016)
     await as('cofounder', `update staff set report = 'limited' where user_id = $1`, [other]);
     const rec = (await as('service', `select name, mode from report_recipients() order by name`)).rows;
     expect(rec).toEqual([{ name: 'C', mode: 'complete' }, { name: 'E2', mode: 'limited' }, { name: 'F', mode: 'complete' }]);
@@ -1372,12 +1376,14 @@ describe('team permissions, scopes and employees (Admin v2 Addendum 2, migration
     expect(await count('employee', 'payments')).toBe(0);
   });
 
-  it('Start project needs the Projects add permission (Money is no longer enough)', async () => {
+  it('Start project needs Leads Approve (0016; before that Projects add, and Money before that)', async () => {
     const enq = (await as('service', `select submit_enquiry($1, 'ip-s4a') as id`, [enquiry({ flexible_window: '', requirements: 'x', preferred_at: new Date(Date.now() + 48 * 3600e3).toISOString() })])).rows[0].id;
     const payload = JSON.stringify({ enquiry_id: enq, match: 'different_person', title: 'S4', quoted_price: 1000, discount_pct: 0 });
     await perms('{enquiries:view,enquiries:edit,finance:add}');
     expect(await fails(as('employee', `select convert_enquiry($1)`, [payload]))).toMatch(/not_allowed/);
     await perms('{enquiries:view,enquiries:edit,projects:add}');
+    expect(await fails(as('employee', `select convert_enquiry($1)`, [payload]))).toMatch(/not_allowed/);
+    await perms('{enquiries:view,enquiries:edit,enquiries:approve}');
     expect((await as('employee', `select convert_enquiry($1) as id`, [payload])).rows[0].id).toBeTruthy();
   });
 
@@ -1428,6 +1434,7 @@ describe('every box in the permission grid is checked by the database (migration
   const set = (list, scopes = {}) => Q(`update staff set perms = $2, scopes = $3 where user_id = $1`, [ids.employee, list, JSON.stringify(scopes)]);
   // Allowed = the statement ran and returned something (a count above 0, a changed row, or a function result).
   const ok = (sql, p) => as('employee', sql, p).then((r) => r.rows.length > 0 && r.rows[0].n !== 0, () => false);
+  const runs = (sql, p) => as('employee', sql, p).then(() => true, () => false);   // for inserts the person can't read back
   const id = async (sql, p) => (await Q(sql, p)).rows[0].id;
   let n = 0;
   const slug = () => `grid-probe-${++n}`;
@@ -1450,7 +1457,11 @@ describe('every box in the permission grid is checked by the database (migration
     event = await id(`insert into events (kind) values ('view') returning id`);
     other = await newStaff();
     await Q(`insert into staff (user_id, role, name) values ($1, 'employee', 'Grid other')`, [other]);
+    await Q(`insert into offering_policies (offering_id, policy) values ($1, '{"service": true, "trialDays": 14, "balanceDays": 5}')`, [offering]);
   });
+  const freshLead = () => id(`insert into enquiries (name, phone, source) values ('Probe', '98400 70004', 'manual') returning id`);
+  const freshReview = () => id(`insert into reviews (name, rating, body) values ('Probe', 5, 'Probe') returning id`);
+  const flip = (col) => `${col} = not ${col}`;
   afterAll(() => set('{reviews:view,reviews:approve}'));
 
   // [boxes always given (to see the row), the action] for every box the grid offers.
@@ -1485,7 +1496,7 @@ describe('every box in the permission grid is checked by the database (migration
     'work:delete': [['work:view'], async () => ok(`delete from work_posts where id = $1 returning id`,
       [await id(`insert into work_posts (slug, title, body) values ($1, 'Probe', '') returning id`, [slug()])])],
     'editor:view': [[], () => ok(`select count(*)::int n from page_versions where id = $1`, [version])],
-    'editor:edit': [['editor:view'], () => ok(`update page_drafts set sections = '[]' where page = 'home' returning page`)],
+    'editor:edit': [['editor:view'], () => ok(`update page_drafts set sections = sections where page = 'home' returning page`)],
     'finance:view': [[], () => ok(`select count(*)::int n from expenses where id = $1`, [expense])],
     'finance:add': [['finance:view'], () => ok(`insert into expenses (category, amount, spent_on) values ('Probe', 100, '2026-10-01') returning id`)],
     'finance:edit': [['finance:view'], () => ok(`update expenses set note = 'probe' where id = $1 returning id`, [expense])],
@@ -1503,6 +1514,35 @@ describe('every box in the permission grid is checked by the database (migration
       return ok(`update staff set deleted_at = now() where user_id = $1 returning user_id`, [u]);
     }],
     'history:view': [[], () => ok(`select count(*)::int n from audit_log`)],
+    // New in 0016: every box has a meaning (DECISIONS D114).
+    'enquiries:approve': [['enquiries:view', 'enquiries:edit'], async () => ok(`select convert_enquiry($1) as id`,
+      [JSON.stringify({ enquiry_id: await freshLead(), match: 'different_person', title: 'Probe', quoted_price: 1000, discount_pct: 0 })])],
+    'enquiries:manage': [['enquiries:view', 'enquiries:edit'], () => ok(`update enquiries set assigned_to = case when assigned_to is null then $2::uuid end where id = $1 returning id`, [lead, ids.founder])],
+    'projects:approve': [['projects:view'], () => ok(`update projects set status = case when status = 'proposal' then 'approved' else 'proposal' end where id = $1 returning id`, [proj])],
+    'projects:manage': [['projects:view'], async () => runs(`insert into assignments (project_id, staff_id, fee) values ($1, $2, 0)`,
+      [await id(`insert into projects (customer_id, title) values ($1, 'Probe team') returning id`, [cust]), other])],
+    'clients:approve': [['clients:view'], () => ok(`update customers set ${flip('late_flag')} where id = $1 returning id`, [cust])],
+    'clients:manage': [['clients:view'], () => ok(`update customers set ${flip('portal_off')} where id = $1 returning id`, [cust])],
+    'reviews:add': [['reviews:view'], () => ok(`insert into reviews (name, rating, body) values ('Offline', 5, 'Told us on WhatsApp') returning id`)],
+    'reviews:edit': [['reviews:view'], async () => ok(`update reviews set body = 'Fixed spelling' where id = $1 returning id`, [await freshReview()])],
+    'reviews:manage': [['reviews:view'], async () => ok(`update reviews set ${flip('featured')} where id = $1 returning id`, [await freshReview()])],
+    'catalog:approve': [['catalog:view', 'catalog:edit'], async () => ok(`update offerings set publish_at = now() where id = $1 returning id`,
+      [await id(`insert into offerings (kind, slug, name) values ('service', $1, 'Probe') returning id`, [slug()])])],
+    'catalog:manage': [['catalog:view'], () => ok(`update offerings set ${flip('enabled')} where id = $1 returning id`, [offering])],
+    'work:approve': [['work:view', 'work:edit'], async () => ok(`update work_posts set publish_at = now() where id = $1 returning id`,
+      [await id(`insert into work_posts (slug, title, body) values ($1, 'Probe', '') returning id`, [slug()])])],
+    'work:manage': [['work:view'], () => ok(`update work_posts set ${flip('featured')} where id = $1 returning id`, [post])],
+    'editor:add': [['editor:view', 'editor:edit'], () => ok(`update page_drafts set sections = sections || jsonb_build_array(jsonb_build_object('id', $1::text)) where page = 'home' returning page`, [slug()])],
+    'editor:delete': [['editor:view', 'editor:edit'], async () => {
+      const gone = slug();
+      await Q(`update page_drafts set sections = sections || jsonb_build_array(jsonb_build_object('id', $1::text)) where page = 'home'`, [gone]);
+      return ok(`update page_drafts set sections = (select coalesce(jsonb_agg(x), '[]') from jsonb_array_elements(sections) x where x ->> 'id' <> $1) where page = 'home' returning page`, [gone]);
+    }],
+    'editor:approve': [['editor:view'], () => ok(`insert into page_versions (page, sections) values ('home', '[]') returning id`)],
+    'editor:manage': [['editor:view'], () => ok(`insert into page_versions (page, sections, restored_from) values ('home', '[]', $1) returning id`, [version])],
+    'finance:manage': [['finance:view'], () => ok(`update offering_policies set policy = jsonb_set(policy, '{trialDays}', to_jsonb((policy ->> 'trialDays')::int % 30 + 1)) where offering_id = $1 returning offering_id`, [offering])],
+    'employees:approve': [['employees:view'], () => ok(`update staff set report = case when report = 'off' then 'limited' else 'off' end where user_id = $1 returning user_id`, [other])],
+    'employees:manage': [['employees:view'], () => ok(`update staff set perms = case when perms = '{}' then '{history:view}'::text[] else '{}' end where user_id = $1 returning user_id`, [other])],
   };
 
   it('the grid, the database and these checks list exactly the same boxes', async () => {
@@ -1519,8 +1559,8 @@ describe('every box in the permission grid is checked by the database (migration
     expect(await run()).toBe(false);
   });
 
-  it('a box the grid greys out can’t be stored, and employees still never publish', async () => {
-    for (const bad of ['{history:add}', '{analytics:edit}', '{catalog:publish}', '{employees:manage}', '{reviews:add}']) {
+  it('only real boxes can be stored; publishing needs Approve', async () => {
+    for (const bad of ['{history:add}', '{analytics:edit}', '{catalog:publish}', '{nothing:view}']) {
       expect(await fails(set(bad))).toMatch(/staff_perms_valid/);
     }
     await set('{catalog:view,catalog:edit}');
@@ -1559,8 +1599,9 @@ describe('every box in the permission grid is checked by the database (migration
     expect((await Q(`select assigned_to from enquiries where name = 'Added by me'`)).rows[0].assigned_to).toBe(ids.employee);
 
     // Handing a lead to someone else is for people who see all leads (the row would vanish from their own view).
+    await set('{enquiries:view,enquiries:edit,enquiries:manage}', { enquiries: 'mine' });
     expect(await fails(as('employee', `update enquiries set assigned_to = $2 where id = $1`, [mine, ids.founder]))).toMatch(/row-level security/);
-    await set('{enquiries:view,enquiries:edit}');
+    await set('{enquiries:view,enquiries:edit,enquiries:manage}');
     expect((await as('employee', `update enquiries set assigned_to = $2 where id = $1 returning id`, [notMine, ids.employee])).rows).toHaveLength(1);
 
     await set('{enquiries:view}');   // "All", without edit
@@ -1575,5 +1616,86 @@ describe('every box in the permission grid is checked by the database (migration
     expect((await as('service', today, [ids.employee])).rows[0].r.enquiries).toBe(0);
     await set('{enquiries:view}');
     expect((await as('service', today, [ids.employee])).rows[0].r.enquiries).toBeGreaterThan(0);
+  });
+});
+
+describe('admin fixes (migration 0016): Whose on Money and History, Enable/Disable, portal access, phones, service quotes', () => {
+  const Q = (sql, p) => db.query(sql, p);
+  const set = (list, scopes = {}) => Q(`update staff set perms = $2, scopes = $3 where user_id = $1`, [ids.employee, list, JSON.stringify(scopes)]);
+  const id = async (sql, p) => (await Q(sql, p)).rows[0].id;
+  afterAll(() => set('{reviews:view,reviews:approve}'));
+
+  it('Money, "only assigned to them": payments, fees and expenses of their projects only; nothing without a project', async () => {
+    const c = await id(`insert into customers (name) values ('Money scope') returning id`);
+    const mine = await id(`insert into projects (customer_id, title) values ($1, 'Money mine') returning id`, [c]);
+    const theirs = await id(`insert into projects (customer_id, title) values ($1, 'Money theirs') returning id`, [c]);
+    await Q(`insert into assignments (project_id, staff_id, fee) values ($1, $2, 100), ($3, $4, 200)`, [mine, ids.employee, theirs, ids.cofounder]);
+    await Q(`insert into payments (project_id, amount, method, paid_on) values ($1, 111, 'upi', '2026-10-01'), ($2, 222, 'upi', '2026-10-01')`, [mine, theirs]);
+    await Q(`insert into expenses (category, amount, spent_on, project_id) values ('Mine', 1, '2026-10-01', $1), ('Theirs', 2, '2026-10-01', $2), ('Office', 3, '2026-10-01', null)`, [mine, theirs]);
+    await set('{finance:view}', { finance: 'mine' });
+    const seen = async (table, col) => (await as('employee', `select ${col} v from ${table} where project_id = any ($1)`, [[mine, theirs]])).rows.map((r) => String(r.v)).sort();
+    const office = async () => (await as('employee', `select count(*)::int n from expenses where category = 'Office'`)).rows[0].n;
+    expect(await seen('payments', 'amount')).toEqual(['111']);
+    expect(await seen('assignments', 'fee')).toEqual(['100']);
+    expect(await seen('expenses', 'category')).toEqual(['Mine']);
+    expect(await office()).toBe(0);
+    expect((await as('employee', `select count(*)::int n from subscriptions`)).rows[0].n).toBe(0);
+    await set('{finance:view}');
+    expect(await seen('payments', 'amount')).toEqual(['111', '222']);
+    expect(await seen('expenses', 'category')).toEqual(['Mine', 'Theirs']);
+    expect(await office()).toBe(1);
+  });
+
+  it('History, "only assigned to them": only their own changes', async () => {
+    await set('{history:view,clients:view,clients:add}');
+    await as('employee', `insert into customers (name) values ('Made by E') returning id`);
+    await set('{history:view}', { history: 'mine' });
+    const actors = (await as('employee', `select distinct actor from audit_log`)).rows.map((r) => r.actor);
+    expect(actors).toEqual([ids.employee]);
+    await set('{history:view}');
+    expect((await as('employee', `select count(distinct actor)::int n from audit_log`)).rows[0].n).toBeGreaterThan(1);
+  });
+
+  it('a disabled service or product is hidden from the site but kept in the admin', async () => {
+    const o = await id(`insert into offerings (kind, slug, name, publish_at) values ('service', 'disable-me', 'Disable me', now() - interval '1 day') returning id`);
+    expect((await as('anon', `select count(*)::int n from offerings where id = $1`, [o])).rows[0].n).toBe(1);
+    await as('founder', `update offerings set enabled = false where id = $1`, [o]);
+    expect((await as('anon', `select count(*)::int n from offerings where id = $1`, [o])).rows[0].n).toBe(0);
+    expect((await as('founder', `select enabled from offerings where id = $1`, [o])).rows).toEqual([{ enabled: false }]);
+    expect(await fails(as('service', `select submit_enquiry($1, 'ip-dis') as id`, [enquiry({ offering_ids: [o] })]))).toMatch(/offering/);
+  });
+
+  it('a client whose portal access is off sees no projects in their account', async () => {
+    const titles = async () => (await as('client2', 'select client_projects() as j')).rows[0].j.map((x) => x.title);
+    expect(await titles()).toContain('Booking bot');
+    await as('founder', `update customers set portal_off = true where lower(email) = 'two@client.test'`);
+    expect(await titles()).toEqual([]);
+    await as('founder', `update customers set portal_off = false where lower(email) = 'two@client.test'`);
+    expect(await titles()).toContain('Booking bot');
+  });
+
+  it('phones are saved in E.164 form: other ways of writing them are converted, anything else is refused', async () => {
+    const c = await id(`insert into customers (name, phone) values ('Phone', '098400 55555') returning id`);
+    expect((await Q(`select phone from customers where id = $1`, [c])).rows[0].phone).toBe('+919840055555');
+    expect(await fails(Q(`update customers set phone = 'call me' where id = $1`, [c]))).toMatch(/customers_phone/);
+    expect(await fails(Q(`update customers set phone = '+91 98400 5555' where id = $1`, [c]))).toMatch(/customers_phone/);
+    await Q(`update customers set phone = '+44 7911 123456' where id = $1`, [c]);
+    expect((await Q(`select phone from customers where id = $1`, [c])).rows[0].phone).toBe('+447911123456');
+    const e = (await as('service', `select submit_enquiry($1, 'ip-ph') as id`, [enquiry({ phone: '+91 98765 43210' })])).rows[0].id;
+    expect((await Q(`select phone from enquiries where id = $1`, [e])).rows[0].phone).toBe('+919876543210');
+  });
+
+  it('a service quote is Resources + Wages + Maintenance; Resources and the 5% must fit in the final amount', async () => {
+    const c = await id(`insert into customers (name) values ('Quote') returning id`);
+    const p = await id(`insert into projects (customer_id, title, resources_price, wages_price, maintenance_price, quoted_price, discount_pct, agreed_price)
+      values ($1, 'Quote', 600000, 1200000, 200000, 2000000, 10, 1800000) returning id`, [c]);
+    expect((await Q(`select terms from projects where id = $1`, [p])).rows[0].terms).toEqual({ service: true, trialDays: 14, balanceDays: 5 });
+    expect(await fails(Q(`update projects set wages_price = 1 where id = $1`, [p]))).toMatch(/projects_quote_parts/);
+    expect(await fails(Q(`update projects set resources_price = 1750000, wages_price = 50000 where id = $1`, [p]))).toMatch(/projects_quote_fits/);
+    const enq = (await as('service', `select submit_enquiry($1, 'ip-q') as id`, [enquiry({ email: 'quote@client.test' })])).rows[0].id;
+    const pid = (await as('founder', `select convert_enquiry($1) as id`, [JSON.stringify({ enquiry_id: enq, match: 'new', title: 'Parts',
+      resources_price: 300000, wages_price: 600000, maintenance_price: 100000, discount_pct: 0 })])).rows[0].id;
+    expect((await Q(`select resources_price, quoted_price, agreed_price from projects where id = $1`, [pid])).rows[0])
+      .toEqual({ resources_price: 300000, quoted_price: 1000000, agreed_price: 1000000 });
   });
 });

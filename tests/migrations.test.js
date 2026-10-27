@@ -52,6 +52,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await db.exec(sql('0013_enquiry_admin_contract.sql'));
     await db.exec(sql('0014_team.sql'));
     await db.exec(sql('0015_permission_grid.sql'));
+    await db.exec(sql('0016_admin_fixes.sql'));
     const after = await snapshot();
     expect(after.map((p) => [p.title, p.status, p.legacy_status])).toEqual([
       ['p-active', 'approved', 'active'], ['p-cancelled', 'refund_requested', 'cancelled'], ['p-delivered', 'trial', 'delivered'],
@@ -63,6 +64,7 @@ describe('Slice 3 migrations on old data (0011 expand, 0013 contract, rollbacks)
     await expect(db.exec(`insert into customers (name, email) values ('Dup', 'A@SHOP.test')`)).rejects.toThrow(/customers_email/);
 
     // Rollbacks: 0013's, then 0011's, bring the old statuses and rules back.
+    await db.exec(rollback('0016_admin_fixes_rollback.sql'));
     await db.exec(rollback('0015_permission_grid_rollback.sql'));
     await db.exec(rollback('0014_team_rollback.sql'));
     await db.exec(rollback('0013_enquiry_admin_contract_rollback.sql'));
@@ -90,5 +92,39 @@ describe('permission grid migration on old permissions (0015)', () => {
     await db.exec(rollback('0015_permission_grid_rollback.sql'));
     expect(await perms()).toContain('employees:manage');
     await db.exec(`update staff set perms = '{history:add}' where name = 'Old'`);   // the old rules accept anything again
+  });
+});
+
+describe('admin fixes migration on old data (0016)', () => {
+  const upTo = async (last) => {
+    const db = new PGlite();
+    await db.exec(stub);
+    for (const f of readdirSync(dir).sort().filter((f) => f <= last)) await db.exec(sql(f));
+    return db;
+  };
+  it('keeps every right, converts phones and 20/30/50 terms, and rolls back', async () => {
+    const db = await upTo('0015_permission_grid.sql');
+    await db.exec(`insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000a2', 'old2@promote.test');
+      insert into staff (user_id, role, name, perms) values ('00000000-0000-0000-0000-0000000000a2', 'employee', 'Old',
+        '{enquiries:view,enquiries:edit,projects:add,projects:edit,clients:edit,work:edit,editor:edit,employees:edit}');
+      insert into customers (id, name, phone) values ('c0000000-0000-0000-0000-0000000000c1', 'Old phone', '98400 11111');
+      insert into projects (customer_id, title, terms) values ('c0000000-0000-0000-0000-0000000000c1', 'Old terms', '{"trial": true, "trialDays": 21, "balanceDays": 5}');`);
+    await db.exec(sql('0016_admin_fixes.sql'));
+    expect((await db.query(`select perms from staff where name = 'Old'`)).rows[0].perms.sort()).toEqual([
+      'clients:approve', 'clients:edit', 'editor:add', 'editor:delete', 'editor:edit', 'employees:edit', 'employees:manage',
+      'enquiries:approve', 'enquiries:edit', 'enquiries:manage', 'enquiries:view', 'projects:add', 'projects:approve', 'projects:edit', 'work:edit', 'work:manage']);
+    expect((await db.query(`select phone from customers where name = 'Old phone'`)).rows[0].phone).toBe('+919840011111');
+    expect((await db.query(`select terms from projects where title = 'Old terms'`)).rows[0].terms).toEqual({ service: true, trialDays: 21, balanceDays: 5 });
+    await db.exec(rollback('0016_admin_fixes_rollback.sql'));
+    expect((await db.query(`select terms from projects where title = 'Old terms'`)).rows[0].terms).toEqual({ trial: true, trialDays: 21, balanceDays: 5 });
+    expect((await db.query(`select perms from staff where name = 'Old'`)).rows[0].perms).not.toContain('enquiries:manage');
+  });
+  it('stops, changing nothing, when a phone can’t be read as a number with a country code', async () => {
+    const db = await upTo('0015_permission_grid.sql');
+    await db.exec(`insert into customers (name, phone) values ('Short', '1234567')`);
+    await db.exec('begin');
+    await expect(db.exec(sql('0016_admin_fixes.sql'))).rejects.toThrow(/1 phone number/);
+    await db.exec('rollback').catch(() => {});
+    expect((await db.query(`select count(*)::int n from information_schema.columns where table_name = 'offerings' and column_name = 'enabled'`)).rows[0].n).toBe(0);
   });
 });
