@@ -4,11 +4,11 @@ import { arrived, sb as client, token } from './auth';
 import { captchaFailed, captchaToken } from './captcha';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 import { fullReport } from '../lib/report';
-import { STATUS_CHOICES, TRIAL_TERMS, addMonths, finalAmount, inr, isClosed, isDone, parsePaymentsCsv, progress, refundPlan, schedule, statusLabel, toPaise, trialEndsOn, type Terms } from '../lib/money';
+import { STATUS_CHOICES, SERVICE_TERMS, addMonths, finalAmount, inr, quote, isClosed, isDone, parsePaymentsCsv, progress, refundPlan, schedule, statusLabel, toPaise, trialEndsOn, type Terms } from '../lib/money';
 import { PAGE_SIZE, orderEnquiries, pageOf } from '../lib/enquiry-list';
 import { autoMap, checkRows, FIELDS, MAX_BYTES, MAX_ROWS, readLeadFile, toLeads } from '../lib/lead-file';
 import { deadlines, matchesSearch, stageOf } from '../lib/project-view';
-import { ACTIONS, AREAS, SCOPED, unavailable } from '../lib/permissions';
+import { ACTIONS, AREAS, MEANING, SCOPED, WHOSE } from '../lib/permissions';
 
 type Row = Record<string, any>;
 type Kid = Node | string | null | undefined | false | Kid[];
@@ -52,7 +52,7 @@ let me: Row;
 const can = (area: string, action: string) =>
   me.role === 'founder'
   || (me.role === 'cofounder' && !(area === 'catalog' && action === 'delete'))
-  || (me.role === 'employee' && action !== 'publish' && me.perms.includes(`${area}:${action}`));
+  || (me.role === 'employee' && me.perms.includes(`${area}:${action === 'publish' ? 'approve' : action}`));
 
 // ===== Messages and saving =====
 const msg = (text = '') => {
@@ -62,12 +62,10 @@ const msg = (text = '') => {
   if (text) m.focus();
 };
 const why = (m = '') =>
-  m.includes('not_allowed_to_publish') ? 'Only the founders can publish, schedule, or change something already published.'
-  : m.includes('only_founders_change_policy') ? 'Only the founders can change payment terms.'
+  m.includes('not_allowed_to_publish') ? 'Publishing, scheduling, or changing something already published needs the Approve box for this area.'
   : m.includes('confirm_task_first') ? 'A service is stopped or restarted only by confirming its task under Alerts and tasks.'
   : m.includes('task_already_closed') ? 'This task is already closed.'
   : m.includes('schedule_fixed') ? 'The schedule is fixed once dues exist. Cancel this plan and create a new one to change it.'
-  : m.includes('only_founders_set_reports') ? 'Only the founders can switch employee reports on or off.'
   : m.includes('bad_dates') ? 'Pick a date range of up to one year.'
   : m.includes('app_settings_site_url') ? 'Enter the site address starting with https://, with nothing after the domain.'
   : m.includes('app_settings_policy_version') ? 'Use up to 60 letters, numbers, dots, dashes or underscores, with no spaces.'
@@ -321,7 +319,7 @@ async function enquiryPage(id: string) {
   const converted = e.status === 'converted' || !!project.data;
   const edit = can('enquiries', 'edit') && !e.deleted_at;
   const again = () => enquiryPage(id);
-  const assignable = edit && me.scopes?.enquiries !== 'mine';
+  const assignable = can('enquiries', 'manage') && !e.deleted_at && me.scopes?.enquiries !== 'mine';
   const pick = assignable ? ((await sb.from('staff').select('user_id, name').eq('active', true).is('deleted_at', null).order('name')).data ?? []) : [];
   const assignField = h('label', { class: 'check' }, 'Assigned to', assignable
     ? opts([['', 'Nobody'], ...pick.map((x: Row) => [x.user_id, x.name] as [string, string]),
@@ -402,7 +400,7 @@ async function enquiryPage(id: string) {
       if (await rpcDone('delete_enquiry', { p_id: id, p_reason: f.reason })) location.hash = '#enquiries';
     }));
   const restorable = e.deleted_at && Date.parse(e.deleted_at) > Date.now() - 30 * 86400e3;
-  const startable = !converted && !e.deleted_at && can('projects', 'add') && can('enquiries', 'edit');
+  const startable = !converted && !e.deleted_at && can('enquiries', 'approve') && can('enquiries', 'edit');
 
   show(back,
     h('div', { class: 'row' }, h('h2', null, e.name), e.urgent && h('span', { class: 'urgent' }, 'Urgent'),
@@ -533,7 +531,6 @@ async function setupProject(e: Row) {
   const matches = m.customers.filter((c) => c.email && c.email.toLowerCase() === e.email.toLowerCase());
   const t = termsOf(e.offering_ids ?? [], m);
   const staffList = m.pick;
-  const final = h('output', { class: 'final', for: 'f-quoted f-discount' }, '—');
   const num = (name: string, label: string, v: unknown, extra: Row = {}) => input({ name, label, type: 'number', ...extra }, v, {});
   const form = onSubmit(h('form', { class: 'form', novalidate: true },
     h('a', { class: 'link', href: `#enquiries/${e.id}` }, '← Back to the lead'),
@@ -559,17 +556,12 @@ async function setupProject(e: Row) {
         can('finance', 'add') && h('input', { name: `fee_${sid}`, 'aria-label': `${name}: agreed fee (₹)`, placeholder: 'Agreed fee (₹)', class: 'inline-input', inputmode: 'decimal' }),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'lead', value: sid }), 'Lead')))
         : h('p', { class: 'muted' }, 'Add employees under Employees to assign them.')),
-    h('fieldset', null, h('legend', null, 'Price'),
-      input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, '', {}),
-      num('discount', 'Discount %', 0, { help: '0 to 100, up to two decimals.' }),
-      h('p', { class: 'field--full' }, 'Final amount: ', final, h('span', { class: 'help' }, ' The 20/30/50 stages use this.'))),
-    h('fieldset', { disabled: !founderish() }, h('legend', null, 'Payment terms'),
-      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: t.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
-      num('trialDays', 'Trial days', t.trialDays ?? 14), num('balanceDays', 'Days to pay the balance', t.balanceDays ?? 5),
-      num('advancePct', 'Advance % (when no trial)', t.advancePct ?? ''),
-      h('p', { class: 'help field--full' }, founderish() ? 'Filled from the service’s default terms (Money settings).' : 'Only the founders change payment terms; the service’s defaults are used.')),
+    h('fieldset', null, h('legend', null, 'Quote'), quoteFields()),
+    h('fieldset', { disabled: !can('finance', 'manage') }, h('legend', null, 'Payment terms'), termsFields(t),
+      h('p', { class: 'help field--full' }, can('finance', 'manage') ? 'Filled from the service’s default terms. The trial length is set per project.' : 'Changing payment terms needs the Money Manage box; the service’s defaults are used.')),
     h('fieldset', null, h('legend', null, 'Delivery and ownership'),
       num('revision_limit', 'Revisions included', ''), num('support_months', 'Support after delivery (months)', ''),
+      h('p', { class: 'help field--full' }, REVISIONS_HELP),
       h('div', { class: 'field' }, h('label', { for: 'f-owner' }, 'Who owns the code and design after full payment'),
         opts([['client', 'Client'], ['protonics', 'Protonics'], ['shared', 'Shared']], 'client', { id: 'f-owner', name: 'code_owner' })),
       h('div', { class: 'field' }, h('label', { for: 'f-hosting' }, 'Hosting and domain owned by'),
@@ -588,10 +580,10 @@ async function setupProject(e: Row) {
       input({ name: 'notes', label: 'Internal notes (never shown to the client)', type: 'textarea', max: 4000 }, '', {})),
     h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Create project'), btn('Cancel', () => enquiryPage(e.id))),
   ), async (f, el) => {
-    const quoted = toPaise(f.quoted);
-    const discount = Number(f.discount || 0);
-    if (quoted == null) return msg('Enter the quoted amount in rupees, like 20000 or 20,000.50.');
-    if (!(discount >= 0 && discount <= 100) || !/^\d+(\.\d{1,2})?$/.test(String(f.discount || 0))) return msg('Enter a discount from 0 to 100, with up to two decimals.');
+    const q = readQuote(f);
+    if (typeof q === 'string') return msg(q);
+    const terms = can('finance', 'manage') ? readTerms(f) : undefined;
+    if (typeof terms === 'string') return msg(terms);
     const data = new FormData(el);
     const team = staffList.filter(([sid]) => data.has(`on_${sid}`)).map(([sid]) => ({ staff_id: sid, fee: toPaise(f[`fee_${sid}`] || '0') ?? 0, lead: f.lead === sid }));
     if (f.lead && !team.some((x) => x.lead)) return msg('The lead must also be ticked as on the team.');
@@ -602,36 +594,27 @@ async function setupProject(e: Row) {
       title: f.title.trim(), description: f.description.trim(), requirements: f.requirements.trim(),
       offering_ids: data.getAll('offering').map(String),
       deliverables: f.deliverables.split('\n').map((x) => x.trim()).filter(Boolean),
-      started_on: f.started_on, target_on: f.target_on, quoted_price: quoted, discount_pct: discount,
-      terms: founderish() ? { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct')! } : {}) } : undefined,
+      started_on: f.started_on, target_on: f.target_on,
+      resources_price: q.resources, wages_price: q.wages, maintenance_price: q.maintenance, discount_pct: q.discount, terms,
       revision_limit: n('revision_limit'), support_months: n('support_months'), code_owner: f.code_owner,
       approval_contact: { name: f.contact_name.trim(), phone: f.contact_phone.trim() },
       extra: { gst: f.gst.trim(), invoice_name: f.invoice_name.trim(), hosting_owner: f.hosting_owner, access_needed: f.access_needed.trim(),
         updates_via: f.updates_via, recurring: 'recurring' in f },
       notes: f.notes.trim(), team,
     };
-    if (payload.terms && !payload.terms.trial && payload.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
     const { data: pid, error } = await sb.rpc('convert_enquiry', { p: payload });
     if (error) return msg(why(error.message));
     openProject(pid as string);
   });
-  const recompute = () => {
-    const q = toPaise((q2('#f-quoted') as HTMLInputElement).value);
-    const d = Number((q2('#f-discount') as HTMLInputElement).value || 0);
-    final.textContent = q == null || !(d >= 0 && d <= 100) ? '—' : `${inr(finalAmount(q, d))}${d ? ` (${inr(q)} less ${d}%)` : ''}`;
-  };
-  const q2 = (s: string) => form.querySelector(s)!;
-  form.addEventListener('input', recompute);
   window.history.replaceState(null, '', `#enquiries/${e.id}`);
   show(form);
-  recompute();
 }
 
 // What convert_enquiry receives (migration 0011): the contract between this form and the database.
 type ProjectSetup = {
   enquiry_id: string; match: 'new' | 'existing' | 'different_person'; customer_id?: string;
   title: string; description: string; requirements: string; offering_ids: string[]; deliverables: string[];
-  started_on: string; target_on: string; quoted_price: number; discount_pct: number; terms?: Terms;
+  started_on: string; target_on: string; resources_price: number; wages_price: number; maintenance_price: number; discount_pct: number; terms?: Terms;
   revision_limit: number | null; support_months: number | null; code_owner: string;
   approval_contact: { name: string; phone: string }; extra: Row; notes: string;
   team: { staff_id: string; fee: number; lead: boolean }[];
@@ -645,23 +628,46 @@ async function reviews() {
   data.sort((a: Row, b: Row) => first[a.status] - first[b.status]);
   const mod = can('reviews', 'approve');
   const set = (id: string, patch: Row) => save(upd('reviews', id, patch)).then((ok) => ok && route());
-  show(h('h2', null, 'Reviews'), empty(data, 'No reviews yet.'), data.map((r: Row) => h('article', { class: 'item' },
-    h('div', { class: 'row' }, h('strong', null, r.name), h('span', { class: 'tag' }, cap(r.status)),
-      h('span', null, `${r.rating} of 5 stars`)),
-    h('p', null, r.body),
-    dl([['Email (private)', r.email], ['Sent', when(r.created_at)], ['Moderated', when(r.moderated_at)]]),
-    h('div', { class: 'row' },
-      h('label', { class: 'check' }, 'Label', opts(LABELS, r.label, {
-        class: 'inline', disabled: !mod, onchange: (ev: Event) => save(upd('reviews', r.id, { label: (ev.target as HTMLSelectElement).value })),
-      })),
-      mod && r.status !== 'approved' && btn('Approve', () => set(r.id, { status: 'approved' }), false),
-      mod && r.status !== 'rejected' && btn('Reject', () => set(r.id, { status: 'rejected' })),
-      can('reviews', 'delete') && remove('reviews', r.id, 'review')),
-  )));
+  const stars = (name: string, v = 5) => opts(['5', '4', '3', '2', '1'].map((n) => [n, `${n} of 5`] as [string, string]), String(v), { name, class: 'inline', 'aria-label': 'Stars' });
+  const add = can('reviews', 'add') && h('details', { class: 'item' }, h('summary', null, 'Add a review received offline'),
+    onSubmit(h('form', { class: 'form', novalidate: true },
+      h('fieldset', null,
+        input({ name: 'name', label: 'Their name', required: true, max: 80 }, '', {}),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, 'Stars'), stars('rating')),
+        input({ name: 'body', label: 'What they said, in their words', type: 'textarea', required: true, max: 2000 }, '', {}),
+        mod && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'approve' }), 'Approve now (show it on the site)')),
+      h('p', { class: 'help' }, 'Only add what a real customer said, for example on WhatsApp or by phone. Adding it is recorded in History.'),
+      h('button', { class: 'btn', type: 'submit' }, 'Add review')), async (f) => {
+      const row = { name: f.name.trim(), rating: Number(f.rating), body: f.body.trim(), status: mod && 'approve' in f ? 'approved' : 'pending' };
+      if (await save(sb.from('reviews').insert(row).select('id'))) route();
+    }));
+  // Fixing a review's text (spelling, a phone number they typed) without changing what they meant.
+  const editText = (r: Row, p: HTMLElement) => {
+    const area = h('textarea', { class: 'canvas', maxlength: 2000, value: r.body, 'aria-label': `Text of ${r.name}'s review` }) as HTMLTextAreaElement;
+    p.replaceWith(h('div', { class: 'stack' }, area, h('div', { class: 'row' },
+      btn('Save text', () => area.value.trim() && set(r.id, { body: area.value.trim() }), false), btn('Cancel', route))));
+  };
+  show(h('h2', null, 'Reviews'), add, empty(data, 'No reviews yet.'), data.map((r: Row) => {
+    const text = h('p', null, r.body);
+    return h('article', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', null, r.name), h('span', { class: 'tag' }, cap(r.status)),
+        r.featured && h('span', { class: 'tag' }, 'Featured'), h('span', null, `${r.rating} of 5 stars`)),
+      text,
+      dl([['Email (private)', r.email], ['Sent', when(r.created_at)], ['Moderated', when(r.moderated_at)]]),
+      h('div', { class: 'row' },
+        h('label', { class: 'check' }, 'Label', opts(LABELS, r.label, {
+          class: 'inline', disabled: !mod, onchange: (ev: Event) => save(upd('reviews', r.id, { label: (ev.target as HTMLSelectElement).value })),
+        })),
+        can('reviews', 'manage') && toggle('reviews', r.id, 'featured', r.featured, true, 'Feature on the homepage', route),
+        can('reviews', 'edit') && btn('Fix text', () => editText(r, text)),
+        mod && r.status !== 'approved' && btn('Approve', () => set(r.id, { status: 'approved' }), false),
+        mod && r.status !== 'rejected' && btn('Reject', () => set(r.id, { status: 'rejected' })),
+        can('reviews', 'delete') && remove('reviews', r.id, 'review')));
+  }));
 }
 
 // ===== Catalog and Our Work: one generic editor =====
-type Field = { name: string; label: string; type?: string; list?: (string | [string, string])[]; ref?: string; required?: boolean; max?: number; help?: string };
+type Field = { name: string; label: string; type?: string; list?: (string | [string, string])[]; ref?: string; required?: boolean; max?: number; help?: string; need?: string };
 const kinds: [string, string][] = [['service', 'Service'], ['product', 'Product']];
 const SPECS: Record<string, { area: string; title: string; one: string; fields: Field[] }> = {
   categories: { area: 'catalog', title: 'Categories', one: 'category', fields: [
@@ -691,7 +697,7 @@ const SPECS: Record<string, { area: string; title: string; one: string; fields: 
     { name: 'body', label: 'One short paragraph', type: 'textarea', required: true, max: 700 },
     { name: 'images', label: 'Image addresses, one per line', type: 'lines' },
     { name: 'offering_id', label: 'Related service or product', type: 'select', ref: 'offerings' },
-    { name: 'featured', label: 'Feature on the homepage', type: 'check' },
+    { name: 'featured', label: 'Feature on the homepage', type: 'check', need: 'manage' },
   ] },
 };
 
@@ -711,7 +717,11 @@ function list(table: string, rows: Row[] | null) {
     h('div', { class: 'row' }, h('h2', null, s.title), can(s.area, 'add') && btn(`New ${s.one}`, () => editor(table), false)),
     empty(rows, 'Nothing here yet.'),
     (rows ?? []).map((r) => h('div', { class: 'item row' },
-      h('strong', null, r.name ?? r.title), h('span', { class: 'tag' }, state(r)), r.kind && h('span', { class: 'muted' }, cap(r.kind)),
+      h('strong', null, r.name ?? r.title), h('span', { class: 'tag' }, state(r)), r.enabled === false && h('span', { class: 'tag' }, 'Disabled: hidden from the site'),
+      r.kind && h('span', { class: 'muted' }, cap(r.kind)),
+      table === 'offerings' && can('catalog', 'manage') && btn(r.enabled === false ? 'Enable' : 'Disable', async () => {
+        if (await save(upd('offerings', r.id, { enabled: r.enabled === false }))) catalog();
+      }),
       btn('Open', () => editor(table, r)))));
 }
 async function catalog() {
@@ -736,9 +746,13 @@ async function editor(table: string, row: Row = {}) {
 
   const form = onSubmit(h('form', { class: 'form', novalidate: true },
     h('h2', null, row.id ? row.name ?? row.title : `New ${s.one}`),
-    ro && h('p', null, locked ? 'This is live or scheduled, so only the founders can change it.' : 'You can view this but not change it.'),
-    h('fieldset', { disabled: ro }, s.fields.map((f) => input(f, row[f.name], refs))),
-    table === 'offerings' && policyFields(policy),
+    ro && h('p', null, locked ? 'This is live or scheduled, so changing it needs the Approve (publish) box.' : 'You can view this but not change it.'),
+    h('fieldset', { disabled: ro }, s.fields.map((f) => {
+      const el = input(f, row[f.name], refs);
+      if (f.need && !can(s.area, f.need)) el.querySelectorAll<HTMLInputElement>('input, select, textarea').forEach((x) => (x.disabled = true));
+      return el;
+    })),
+    table === 'offerings' && policyFields(policy, row.kind ?? 'service'),
     publisher && h('fieldset', null,
       h('legend', null, 'Publishing (India time, IST)'),
       h('div', { class: 'field field--full' }, radio('draft', 'Draft, not public'),
@@ -753,6 +767,7 @@ async function editor(table: string, row: Row = {}) {
   ), async (f) => {
     const out: Row = {};
     for (const fd of s.fields) {
+      if (fd.need && !can(s.area, fd.need)) continue;   // not this person's to change
       const v = (f[fd.name] ?? '').trim();
       out[fd.name] = fd.type === 'check' ? fd.name in f : fd.type === 'lines' ? v.split('\n').map((x) => x.trim()).filter(Boolean)
         : fd.type === 'number' ? Number(v || 0) : v || null;
@@ -764,8 +779,8 @@ async function editor(table: string, row: Row = {}) {
       if (table === 'offerings') out.downloads_at = out.action === 'download' ? fromLocal(f.downloads_local) : null;
     }
     let pol: Terms | string | null = null;
-    if (table === 'offerings' && founderish()) {
-      pol = readPolicy(f);
+    if (table === 'offerings' && can('finance', 'manage')) {
+      pol = readTerms(f, 'pol_');
       if (typeof pol === 'string') return msg(pol);
     }
     const saved = await save(row.id ? upd(table, row.id, out) : sb.from(table).insert(out).select());
@@ -853,7 +868,7 @@ async function website() {
           edit && h('button', { class: 'btn btn--quiet', type: 'button', 'data-move': `${i}-up`, 'aria-label': `Move ${styleName(s)} up`, disabled: i === 0, onclick: () => move(i - 1) }, '↑'),
           edit && h('button', { class: 'btn btn--quiet', type: 'button', 'data-move': `${i}-down`, 'aria-label': `Move ${styleName(s)} down`, disabled: i === draft.length - 1, onclick: () => move(i + 1) }, '↓'),
           btn(edit ? 'Edit' : 'View', () => fields(s)),
-          edit && btn('Remove', () => { if (confirm(`Remove “${styleName(s)}” from the draft?`)) { draft.splice(i, 1); mark(); renderList(); editBox.replaceChildren(); } })));
+          edit && can('editor', 'delete') && btn('Remove', () => { if (confirm(`Remove “${styleName(s)}” from the draft?`)) { draft.splice(i, 1); mark(); renderList(); editBox.replaceChildren(); } })));
       // Native drag and drop; the ↑ ↓ buttons are the keyboard way to do the same.
       li.addEventListener('dragstart', (e) => e.dataTransfer?.setData('text/plain', String(i)));
       li.addEventListener('dragover', (e) => e.preventDefault());
@@ -902,7 +917,7 @@ async function website() {
     q<HTMLElement>('input, textarea', box)?.focus();
   };
 
-  const adder = edit && (() => {
+  const adder = edit && can('editor', 'add') && (() => {
     const pick = opts(Object.entries(STYLES).map(([k, st]) => [k, st.label.split(':')[0]] as [string, string]), 'text', { 'aria-label': 'Section style', class: 'inline' });
     return h('div', { class: 'row' }, pick, btn('Add section', () => {
       const style = (pick as HTMLSelectElement).value;
@@ -944,7 +959,7 @@ async function website() {
     pub && h('div', { class: 'row publish' },
       btn('Publish now', () => confirm('Publish this draft to the live homepage?') && publish(null), false),
       at, btn('Schedule', () => (at.value ? publish(fromLocal(at.value)) : msg('Pick the date and time to publish (India time).')))),
-    !pub && edit && h('p', { class: 'muted' }, 'Only the founders can publish. Save your draft and ask them to review it.'),
+    !pub && edit && h('p', { class: 'muted' }, 'Publishing needs the Website Approve box. Save your draft and ask someone who can publish to review it.'),
     listBox, adder, editBox,
     h('section', { class: 'stack' }, h('h2', null, 'Published versions'),
       empty(versions, 'Nothing published yet.'),
@@ -952,7 +967,7 @@ async function website() {
         h('strong', null, isLive(x) ? (x === live ? 'Live now' : 'Earlier') : 'Scheduled'),
         h('span', { class: 'muted' }, `${when(x.publish_at)} · by ${who[x.published_by] ?? 'a staff member'}${x.restored_from ? ` · restored from #${x.restored_from}` : ''}`),
         h('span', { class: 'tag' }, `#${x.id}`),
-        pub && x !== live && isLive(x) && btn('Restore', async () => {
+        can('editor', 'manage') && x !== live && isLive(x) && btn('Restore', async () => {
           if (!confirm(`Make version #${x.id} live again? This publishes a copy now; nothing else changes.`)) return;
           if (await save(sb.from('page_versions').insert({ page: 'home', sections: x.sections, restored_from: x.id }).select())) await website();
         })))),
@@ -975,10 +990,52 @@ const total = (rows: Row[], k = 'amount') => rows.reduce((a, r) => a + Number(r[
 const today = () => new Date(Date.now() + 19800e3).toISOString().slice(0, 10); // IST date
 const rupees = (p?: number | null) => (p == null ? '' : (p / 100).toFixed(2).replace(/\.00$/, ''));
 const termsOf = (offeringIds: string[], m: Money): Terms =>
-  m.offerings.find((o) => offeringIds.includes(o.id) && o.payment_policy)?.payment_policy ?? TRIAL_TERMS;
-const termsText = (t: Terms) => (t.trial
-  ? `Trial policy: 20% to start, 30% at design approval, 50% within ${t.balanceDays ?? 5} days after a ${t.trialDays ?? 14}-day trial`
-  : `${t.advancePct ?? 0}% advance, balance within ${t.balanceDays ?? 5} days of delivery`);
+  m.offerings.find((o) => offeringIds.includes(o.id) && o.payment_policy)?.payment_policy ?? SERVICE_TERMS;
+const termsText = (t: Terms) => (t.service
+  ? `Service terms: Resources in advance, 5% after design approval, the balance within ${t.balanceDays ?? 5} days after a ${t.trialDays ?? 14}-day trial`
+  : `Product terms: ${t.advancePct ?? 0}% advance, balance within ${t.balanceDays ?? 5} days of delivery`);
+// The three parts of a service quote, the discount and the final amount; used by Start project and the project form.
+const QUOTE_HELP = 'Resources: what the project needs bought or paid for (paid in advance, not refunded). Wages: the work. Maintenance: support after delivery.';
+function quoteFields(p: Row = {}) {
+  const final = h('output', { class: 'final' }, '—');
+  const money = (name: string, label: string) => input({ name, label: `${label} (₹)`, required: true }, rupees(p[name]), {});
+  const box = h('div', { class: 'field field--full stack' },
+    h('div', { class: 'map-grid' }, money('resources_price', 'Resources'), money('wages_price', 'Wages'), money('maintenance_price', 'Maintenance'),
+      input({ name: 'discount', label: 'Discount %', type: 'number', help: '0 to 100, up to two decimals.' }, p.discount_pct ?? 0, {})),
+    h('p', { class: 'help' }, QUOTE_HELP),
+    h('p', null, 'Final amount: ', final));
+  box.addEventListener('input', () => {
+    const r = readQuote(Object.fromEntries([...box.querySelectorAll<HTMLInputElement>('input')].map((i) => [i.name, i.value])));
+    final.textContent = typeof r === 'string' ? '—' : `${inr(r.final)}${r.discount ? ` (${inr(r.quoted)} less ${r.discount}%)` : ''}`;
+  });
+  box.dispatchEvent(new Event('input'));
+  return box;
+}
+// The quote from the form, or what to fix.
+function readQuote(f: Record<string, string>) {
+  const [resources, wages, maintenance] = ['resources_price', 'wages_price', 'maintenance_price'].map((k) => toPaise(f[k] ?? ''));
+  const discount = Number(f.discount || 0);
+  if (resources == null || wages == null || maintenance == null) return 'Enter Resources, Wages and Maintenance in rupees (0 if none), like 20000 or 20,000.50.';
+  if (!(discount >= 0 && discount <= 100) || !/^\d+(\.\d{1,2})?$/.test(String(f.discount || 0))) return 'Enter a discount from 0 to 100, with up to two decimals.';
+  const q = quote({ resources, wages, maintenance, discountPct: discount });
+  return q.problem ?? { resources, wages, maintenance, discount, quoted: q.quoted, final: q.final };
+}
+// Payment terms fields (Money Manage). Services use the new terms; products keep the normal policy.
+const termsFields = (t: Terms, prefix = '') => [
+  h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: `${prefix}service`, checked: t.service !== false }),
+    'Service terms: Resources in advance, 5% after design approval, the balance after the trial. Untick for product terms (an advance %, the balance after delivery).'),
+  input({ name: `${prefix}trialDays`, label: 'Trial days', type: 'number' }, t.trialDays ?? 14, {}),
+  input({ name: `${prefix}balanceDays`, label: 'Days to pay the balance', type: 'number' }, t.balanceDays ?? 5, {}),
+  input({ name: `${prefix}advancePct`, label: 'Advance % (product terms)', type: 'number' }, t.advancePct ?? '', {}),
+];
+function readTerms(f: Record<string, string>, prefix = ''): Terms | string {
+  const n = (k: string) => (f[prefix + k] === '' || f[prefix + k] == null ? undefined : Number(f[prefix + k]));
+  const t: Terms = { service: `${prefix}service` in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5 };
+  if (n('advancePct') != null) t.advancePct = n('advancePct');
+  if (!t.service && t.advancePct == null) return 'For product terms, enter the advance %.';
+  return t;
+}
+const REVISIONS_HELP = 'Revisions included: how many rounds of changes the agreed price covers. Revisions used: how many of those rounds have been done so far.';
 
 function table(heads: string[], rows: Kid[][]) {
   return h('div', { class: 'scroll' }, h('table', { class: 'data' },
@@ -1138,8 +1195,20 @@ async function projectsPanel(sub?: string) {
 function projectSummary(m: Money, p: Row) {
   const st = stageOf(p.status);
   const due = deadlines(p, today(), paidFor(m, p.id));
+  const again = () => projectsPanel(p.id);
+  const stage = can('projects', 'approve')
+    ? h('label', { class: 'check' }, 'Stage', opts(STATUS_CHOICES.some(([v]) => v === p.status) ? STATUS_CHOICES : [...STATUS_CHOICES, [p.status, statusLabel(p.status)]], p.status, {
+      class: 'inline', onchange: async (ev: Event) => { if (await save(upd('projects', p.id, { status: (ev.target as HTMLSelectElement).value }))) again(); } }))
+    : h('span', { class: 'tag' }, statusLabel(p.status));
+  const team = m.team.filter((t) => t.project_id === p.id);
+  const choose = can('projects', 'manage') && onSubmit(h('form', { class: 'row', novalidate: true },
+    opts([['', 'Add to the team…'], ...m.pick.filter(([id]) => !team.some((t) => t.staff_id === id))], '', { name: 'staff_id', class: 'inline', 'aria-label': 'Team member', required: true }),
+    h('button', { class: 'btn btn--quiet', type: 'submit' }, 'Add')), async (f) => {
+    if (await save(sb.from('assignments').insert({ project_id: p.id, staff_id: f.staff_id, fee: 0 }).select('project_id'))) again();
+  });
   return h('section', { class: 'item' },
-    h('div', { class: 'row' }, h('h2', null, p.title), h('span', { class: 'tag' }, statusLabel(p.status))),
+    h('div', { class: 'row' }, h('h2', null, p.title), stage),
+    can('projects', 'approve') && h('p', { class: 'help' }, 'Changing the stage fills in its date if it is empty. “Delivered” starts the trial.'),
     h('p', null, 'Client: ', can('clients', 'view') ? h('a', { class: 'link', href: `#clients/${p.customer_id}` }, clientName(m, p.customer_id)) : clientName(m, p.customer_id)),
     st.step ? h('ol', { class: 'stages', 'aria-label': 'Progress' }, STATUS_CHOICES.filter(([v]) => v !== 'refund_requested').map(([, label], i) =>
       h('li', { class: i + 1 < st.step ? 'done' : i + 1 === st.step ? 'now' : null, 'aria-current': i + 1 === st.step ? 'step' : null }, label)))
@@ -1148,10 +1217,16 @@ function projectSummary(m: Money, p: Row) {
     due.length ? h('ul', { class: 'plain' }, due.map((d) => h('li', null, `${d.label}: ${d.on}`, d.overdue && [' ', h('span', { class: 'urgent' }, 'Overdue')])))
       : h('p', { class: 'muted' }, 'No dates yet. Add a target delivery date below.'),
     h('h3', null, 'Team'),
-    h('p', null, teamNames(m, p.id) || 'No one assigned yet.'));
+    team.length ? h('ul', { class: 'plain' }, team.map((t) => h('li', null, `${t.name}${t.is_lead ? ' (lead)' : ''}${t.former ? ' (Former employee)' : ''} `,
+      can('projects', 'manage') && btn('Remove', async () => {
+        if (confirm(`Remove ${t.name} from this project?`) && (await save(sb.from('assignments').delete().eq('project_id', p.id).eq('staff_id', t.staff_id).select('project_id')))) again();
+      }))))
+      : h('p', null, 'No one assigned yet.'),
+    choose,
+    can('projects', 'manage') && !can('finance', 'add') && h('p', { class: 'help' }, 'People added here have no fee yet; someone with Money access sets fees and can remove people who have one.'));
 }
 
-async function clientsPanel(sub?: string) {
+async function clientsPanel(sub?: string): Promise<unknown> {
   const m = await loadMoney();
   if (!m) return;
   if (sub === 'new') return show(h('a', { class: 'link', href: '#clients' }, '← All clients'), clientForm(m));
@@ -1196,29 +1271,34 @@ function clientPage(m: Money, c: Row) {
     clientForm(m, c));
 }
 
-function clientForm(m: Money, c: Row = {}) {
+// A label or setting that saves as soon as it is ticked.
+const toggle = (table: string, id: string, col: string, on: boolean, allowed: boolean, label: string, done: () => unknown) =>
+  h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on, disabled: !allowed,
+    onchange: async (e: Event) => { if (await save(upd(table, id, { [col]: (e.target as HTMLInputElement).checked }))) done(); else (e.target as HTMLInputElement).checked = on; } }), label);
+
+function clientForm(m: Money, c: Row = {}): Kid {
   const ro = !can('clients', c.id ? 'edit' : 'add');
-  return onSubmit(h('form', { class: 'form', novalidate: true },
+  const flags = c.id && h('div', { class: 'stack' },
+    toggle('customers', c.id, 'late_flag', c.late_flag, can('clients', 'approve'), 'Late payer (internal label; set automatically, can be changed by hand and is logged in History)', () => clientsPanel(c.id)),
+    toggle('customers', c.id, 'portal_off', !!c.portal_off, can('clients', 'manage'), 'Portal access off: they can’t see their projects at /account', () => clientsPanel(c.id)));
+  return [flags, onSubmit(h('form', { class: 'form', novalidate: true },
     h('h3', null, c.id ? 'Client details' : 'New client'),
     h('fieldset', { disabled: ro },
       input({ name: 'name', label: 'Name', required: true, max: 120 }, c.name, {}),
       input({ name: 'business', label: 'Business', max: 160 }, c.business, {}),
       input({ name: 'email', label: 'Email', type: 'email' }, c.email, {}),
       input({ name: 'phone', label: 'Phone', type: 'tel' }, c.phone, {}),
-      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {}),
-      c.id && can('finance', 'edit') && h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'late_flag', checked: c.late_flag }),
-        'Late payer (internal label; set automatically, can be changed by hand and is logged in History)')),
+      input({ name: 'notes', label: 'Notes', type: 'textarea', max: 2000 }, c.notes, {})),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
       c.id && can('clients', 'delete') && btn('Delete', async () => {
         if (confirm('Delete this client? Only possible while they have no projects or subscriptions.') && (await save(sb.from('customers').delete().eq('id', c.id).select()))) location.hash = '#clients';
       }))),
   async (f) => {
     const out: Row = { name: f.name.trim(), business: f.business.trim() || null, email: f.email.trim() || null, phone: f.phone.trim() || null, notes: f.notes.trim() || null };
-    if (c.id && can('finance', 'edit')) out.late_flag = 'late_flag' in f;
     const saved = await save(c.id ? upd('customers', c.id, out) : sb.from('customers').insert(out).select());
     if (!saved) return;
     if (c.id) clientsPanel(c.id); else location.hash = `#clients/${saved[0].id}`;
-  });
+  })];
 }
 
 // Record a customer payment or refund: on a project page (one project) or a client page (choose the project).
@@ -1245,7 +1325,8 @@ function paymentForm(projects: Row[], done: () => unknown) {
 function projectForm(m: Money, p: Row = {}) {
   const ro = !can('projects', p.id ? 'edit' : 'add');
   const moneyOk = can('finance', 'view');
-  const terms: Terms = p.terms ?? TRIAL_TERMS;
+  const terms: Terms = p.terms ?? SERVICE_TERMS;
+  const older = p.resources_price == null && p.agreed_price != null;   // a project priced before the three parts
   const note = status();
   const date = (name: string, label: string) => input({ name, label, type: 'date' }, p[name], {});
   const num = (name: string, label: string, v: unknown, help?: string) => input({ name, label, type: 'number', help }, v, {});
@@ -1260,23 +1341,18 @@ function projectForm(m: Money, p: Row = {}) {
         h('div', { class: 'chips' }, m.offerings.map((o) => h('label', { class: 'chip' },
           h('input', { type: 'checkbox', name: 'offering', value: o.id, checked: (p.offering_ids ?? []).includes(o.id) }), o.name)))),
       // Prices and terms are money: people without Money access neither see nor overwrite them.
-      !moneyOk ? null : p.quoted_price != null
-        ? [input({ name: 'quoted', label: 'Quoted amount (₹)', required: true }, rupees(p.quoted_price), {}),
-          input({ name: 'discount', label: 'Discount %', type: 'number' }, p.discount_pct ?? 0, {}),
-          h('p', { class: 'help field--full' }, `Final amount ${inr(p.agreed_price)}: the quoted amount less the discount. The 20/30/50 stages use it.`)]
-        : input({ name: 'price', label: 'Agreed price (₹)', help: 'Agreed privately with the client. Leave empty until agreed.' }, rupees(p.agreed_price), {}),
-      h('div', { class: 'field' }, h('label', { for: 'f-status' }, 'Status'), opts(STATUS_CHOICES.some(([v]) => v === p.status) || !p.status ? STATUS_CHOICES : [...STATUS_CHOICES, [p.status, statusLabel(p.status)]], p.status ?? 'proposal', { id: 'f-status', name: 'status' }),
-        h('span', { class: 'help' }, 'Saving a status fills in its date below if it is empty. “Delivered” starts the trial.')),
+      moneyOk && [older && h('p', { class: 'help field--full' }, `This project has a single agreed price, ${inr(p.agreed_price)}. Leave the three parts empty to keep it, or fill them in to use the new quote.`),
+        quoteFields(p)],
       date('started_on', 'Approved to start'), date('target_on', 'Target delivery date'), date('design_approved_on', 'Design approved'), date('delivered_on', 'Delivered'),
       date('completed_on', 'Completed'), date('rejected_on', 'Rejected on'),
       num('support_months', 'Support (months)', p.support_months), num('revision_limit', 'Revisions included', p.revision_limit), num('revisions_used', 'Revisions used', p.revisions_used ?? 0),
+      h('p', { class: 'help field--full' }, REVISIONS_HELP),
       input({ name: 'notes', label: 'Notes (decisions agreed on WhatsApp, etc.)', type: 'textarea', max: 4000 }, p.notes, {})),
-    moneyOk && h('fieldset', { disabled: ro || !founderish() },
+    moneyOk && h('fieldset', { disabled: ro || !can('finance', 'manage') },
       h('legend', null, 'Accepted payment terms'),
-      h('p', { class: 'help field--full' }, p.id ? 'Copied when the project was created; changing a service’s default never changes this.' : 'Filled from the chosen service’s default when saved.'),
-      h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'trial', checked: terms.trial }), 'Trial and refund policy (20% / 30% / 50%)'),
-      num('trialDays', 'Trial days', terms.trialDays ?? 14), num('advancePct', 'Advance % (when no trial)', terms.advancePct ?? ''), num('balanceDays', 'Days to pay the balance', terms.balanceDays ?? 5),
-      !founderish() && h('p', { class: 'help field--full' }, 'Only the founders change payment terms.')),
+      h('p', { class: 'help field--full' }, p.id ? 'Copied when the project was created; changing a service’s default never changes this. The trial length is set here, per project.' : 'Filled from the chosen service’s default when saved.'),
+      termsFields(terms),
+      !can('finance', 'manage') && h('p', { class: 'help field--full' }, 'Changing payment terms needs the Money Manage box.')),
     note,
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
       p.id && can('projects', 'delete') && btn('Delete', async () => {
@@ -1284,23 +1360,23 @@ function projectForm(m: Money, p: Row = {}) {
       })),
   ), async (f, el) => {
     const offering_ids = new FormData(el).getAll('offering').map(String);
-    // Projects set up from an enquiry keep quote and discount; the final amount follows from them (FR-303).
-    const quoted = moneyOk && p.quoted_price != null ? toPaise(f.quoted) : null;
-    const discount = Number(f.discount || 0);
-    if (moneyOk && p.quoted_price != null && (quoted == null || !(discount >= 0 && discount <= 100))) return msg('Enter the quoted amount in rupees and a discount from 0 to 100.');
-    const price = quoted != null ? finalAmount(quoted, discount) : f.price?.trim() ? toPaise(f.price) : null;
-    if (quoted == null && f.price?.trim() && price == null) return msg('Enter the price in rupees, like 20000 or 20,000.50.');
+    // The quote's three parts set the final amount (D112); left empty, an older single price stays as it was.
+    const blank = ['resources_price', 'wages_price', 'maintenance_price'].every((k) => !f[k]?.trim());
+    const q = moneyOk && !blank ? readQuote(f) : null;
+    if (typeof q === 'string') return msg(q);
     const n = (k: string) => (f[k] === '' || f[k] == null ? null : Number(f[k]));
     const out: Row = {
-      customer_id: f.customer_id, title: f.title.trim(), offering_ids, ...(moneyOk ? { agreed_price: price } : {}), status: f.status,
-      ...(quoted != null ? { quoted_price: quoted, discount_pct: discount } : {}),
+      customer_id: f.customer_id, title: f.title.trim(), offering_ids,
+      ...(q ? { resources_price: q.resources, wages_price: q.wages, maintenance_price: q.maintenance, quoted_price: q.quoted, discount_pct: q.discount, agreed_price: q.final }
+        : moneyOk && blank && !older ? { agreed_price: null } : {}),
       started_on: f.started_on || null, target_on: f.target_on || null, design_approved_on: f.design_approved_on || null, delivered_on: f.delivered_on || null,
       completed_on: f.completed_on || null, rejected_on: f.rejected_on || null,
       support_months: n('support_months'), revision_limit: n('revision_limit'), revisions_used: n('revisions_used') ?? 0, notes: f.notes.trim() || null,
     };
-    if (founderish() && moneyOk && p.id) {
-      out.terms = { trial: 'trial' in f, trialDays: n('trialDays') ?? 14, balanceDays: n('balanceDays') ?? 5, ...(n('advancePct') != null ? { advancePct: n('advancePct') } : {}) };
-      if (!out.terms.trial && out.terms.advancePct == null) return msg('Without the trial policy, enter the advance %.');
+    if (can('finance', 'manage') && moneyOk && p.id) {
+      const t = readTerms(f);
+      if (typeof t === 'string') return msg(t);
+      out.terms = t;
     }
     if (!p.id) out.terms = termsOf(offering_ids, m);
     const saved = await save(p.id ? upd('projects', p.id, out) : sb.from('projects').insert(out).select());
@@ -1319,7 +1395,7 @@ function projectMoney(m: Money, p: Row) {
   const team = m.assignments.filter((a) => a.project_id === p.id);
   const t: Terms = p.terms;
   const add = can('finance', 'add');
-  const trialEnd = t.trial && p.delivered_on ? trialEndsOn(p.delivered_on, t) : null;
+  const trialEnd = t.service && p.delivered_on ? trialEndsOn(p.delivered_on, t) : null;
   const pr = p.agreed_price != null ? progress(p.agreed_price, t, paid, p) : null;
   const refreshTo = async () => { const fresh = await loadMoney(); if (fresh) projectForm(fresh, m.projects.find((x) => x.id === p.id) ?? p); };
 
@@ -1346,11 +1422,10 @@ function projectMoney(m: Money, p: Row) {
     ],
     trialEnd && h('p', null, `Trial ends ${trialEnd}.`,
       ['delivered', 'trial'].includes(p.status) && today() > trialEnd ? h('strong', null, ' Trial ended: decision needed (no automatic action).') : null),
-    t.trial && ['rejected', 'refund_requested'].includes(p.status) && p.rejected_on && p.agreed_price != null && (() => {
+    t.service && ['rejected', 'refund_requested'].includes(p.status) && p.rejected_on && p.agreed_price != null && (() => {
       const r = refundPlan(p.agreed_price, p.rejected_on);
-      return [h('h4', null, 'Refunds after rejection'),
-        table(['Refund', 'Amount', 'Due by'], r.refunds.map((x, i) => [i ? 'Second refund' : 'First refund', inr(x.amount), x.due_on])),
-        h('p', null, `Kept: ${inr(r.retained)} (10% of the project cost). Record each refund when paid. Access to the product or service should be revoked where it applies.`)];
+      return [h('h4', null, 'Rejected during the trial'),
+        h('p', null, h('strong', null, 'Stop the service and revoke access.'), ` Refund ${inr(r.refund)} (the 5% paid at design approval) by ${r.due_on}. Resources${p.resources_price ? ` (${inr(p.resources_price)})` : ''} are not refunded, and the balance is not owed. Record the refund when it is paid.`)];
     })(),
     p.delivered_on && p.support_months != null && h('p', null, `Support until ${addMonths(p.delivered_on, p.support_months)}.`),
     p.revision_limit != null && h('p', null, `Revisions: ${p.revisions_used ?? 0} of ${p.revision_limit} used.`),
@@ -1461,22 +1536,11 @@ async function mine() {
 }
 
 // Per-service payment policy in the Catalog editor (REQUIREMENTS §21): founders and co-founder only.
-function policyFields(saved: Terms | null) {
-  const pol: Terms = saved ?? TRIAL_TERMS;
-  return h('fieldset', { disabled: !founderish() },
+function policyFields(saved: Terms | null, kind: string) {
+  return h('fieldset', { disabled: !can('finance', 'manage') },
     h('legend', null, 'Default payment terms for new projects'),
-    h('label', { class: 'check field--full' }, h('input', { type: 'checkbox', name: 'pol_trial', checked: pol.trial }), 'Use the trial and refund policy (20% / 30% / 50%)'),
-    input({ name: 'pol_trialDays', label: 'Trial days', type: 'number' }, pol.trialDays ?? 14, {}),
-    input({ name: 'pol_advancePct', label: 'Advance % (when the policy is off)', type: 'number' }, pol.advancePct ?? '', {}),
-    input({ name: 'pol_balanceDays', label: 'Days to pay the balance', type: 'number' }, pol.balanceDays ?? 5, {}),
-    h('p', { class: 'help field--full' }, founderish() ? 'Existing projects keep the terms they were agreed on.' : 'Only the founders change payment terms.'));
-}
-function readPolicy(f: Record<string, string>): Terms | string {
-  const n = (k: string) => (f[k] === '' || f[k] == null ? undefined : Number(f[k]));
-  const t: Terms = { trial: 'pol_trial' in f, trialDays: n('pol_trialDays') ?? 14, balanceDays: n('pol_balanceDays') ?? 5 };
-  if (n('pol_advancePct') != null) t.advancePct = n('pol_advancePct');
-  if (!t.trial && t.advancePct == null) return 'Without the trial policy, enter the advance %.';
-  return t;
+    termsFields(saved ?? (kind === 'product' ? { service: false, balanceDays: 5 } : SERVICE_TERMS), 'pol_'),
+    h('p', { class: 'help field--full' }, can('finance', 'manage') ? 'Existing projects keep the terms they were agreed on.' : 'Changing payment terms needs the Money Manage box.'));
 }
 
 // ===== Recurring billing (REQUIREMENTS §24–27) =====
@@ -1734,8 +1798,7 @@ async function privacyPanel() {
 
 // ===== Employees =====
 function grid(perms: string[], scopes: Row = {}) {
-  const off = (area: string, label: string, what: string) =>
-    h('span', { class: 'perm-off', title: unavailable(area, what) }, h('input', { type: 'checkbox', disabled: true, 'aria-label': `${label}: ${what}. ${unavailable(area, what)}` }));
+  const say = (area: string, a: string) => MEANING[`${area}:${a}`] ?? cap(a);
   // Ticking any box in a row also ticks View (nothing else works without seeing it); unticking View clears the row.
   const tidy = (e: Event) => {
     const box = e.target as HTMLInputElement;
@@ -1747,13 +1810,18 @@ function grid(perms: string[], scopes: Row = {}) {
     h('caption', { class: 'sr-only' }, 'Access permissions'),
     h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Area'), ACTIONS.map((a) => h('th', { scope: 'col' }, cap(a))), h('th', { scope: 'col' }, 'Whose'))),
     h('tbody', null, AREAS.map(([area, label, acts]) => h('tr', null, h('th', { scope: 'row' }, label),
-      ACTIONS.map((a) => h('td', null, acts.includes(a) ? h('input', {
-        type: 'checkbox', name: 'perm', value: `${area}:${a}`, checked: perms.includes(`${area}:${a}`), 'aria-label': `${label}: ${a}`,
-      }) : off(area, label, a))),
-      h('td', null, SCOPED.includes(area)
-        ? opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all', { name: `scope_${area}`, class: 'inline', 'aria-label': `${label}: whose records` })
-        : h('span', { class: 'perm-off', title: unavailable(area, 'whose') }, opts([['all', 'All']], 'all', { class: 'inline', disabled: true, 'aria-label': `${label}: whose records. ${unavailable(area, 'whose')}` })))))))),
-    h('p', { class: 'help' }, 'Greyed boxes: not available for this area. Approve on Catalog, Our Work and Website would mean publishing, which only the founders do. Approve on Money confirms billing tasks (stop or restart a service). Whose: “Only assigned to them” limits Leads to the leads assigned to them, and Projects and Clients to the projects they’re on.'));
+      ACTIONS.map((a) => h('td', null, acts.includes(a) && h('input', {
+        type: 'checkbox', name: 'perm', value: `${area}:${a}`, checked: perms.includes(`${area}:${a}`),
+        title: say(area, a), 'aria-label': `${label}: ${say(area, a)}`,
+      }))),
+      h('td', null, SCOPED.includes(area) && opts([['all', 'All'], ['mine', 'Only assigned to them']], scopes[area] ?? 'all',
+        { name: `scope_${area}`, class: 'inline', title: `Only assigned to them: ${WHOSE[area]}`, 'aria-label': `${label}: whose records` }))))))),
+    h('details', { class: 'perm-help' }, h('summary', null, 'What Approve, Manage and Whose do'),
+      h('ul', { class: 'plain' }, AREAS.map(([area, label]) => {
+        const extra = Object.entries(MEANING).filter(([k]) => k.startsWith(`${area}:`)).map(([k, v]) => `${cap(k.split(':')[1])}: ${v}`);
+        if (SCOPED.includes(area)) extra.push(`Only assigned to them: ${WHOSE[area]}`);
+        return extra.length > 0 && h('li', null, h('strong', null, `${label}. `), extra.join(' · '));
+      }))));
 }
 
 // The list: current people first, then former employees (deleted logins whose past work stays).
@@ -1788,7 +1856,7 @@ async function profile(id: string) {
   if (error) return error.message.includes('not_found') ? show(back, h('p', { class: 'empty' }, 'This person isn’t there.')) : msg(why(error.message));
   const former = !!p.deleted_at;
   const changeable = p.role === 'employee' && p.user_id !== me.user_id && !former;
-  const editable = changeable && can('employees', 'edit');
+  const editable = changeable && (can('employees', 'edit') || can('employees', 'manage') || can('employees', 'approve'));
   const ot = p.on_time ?? { delivered: 0, on_time: 0 };
   const contrib = Object.entries(p.contributions ?? {}) as [string, number][];
   const contribLabel = (k: string) => {
@@ -1817,7 +1885,7 @@ async function profile(id: string) {
         ['Left', former ? when(p.deleted_at) : ''], ['Daily report', p.role === 'employee' ? REPORT[p.report ?? 'off'] : ''], ['Access', former ? 'None (login deleted)' : accessText(p)]]),
       editable && h('div', { class: 'row' },
         btn('Edit details and permissions', () => person(p), false),
-        p.active ? btn('Deactivate', () => setActive(false)) : btn('Activate', () => setActive(true)))),
+        can('employees', 'edit') && (p.active ? btn('Deactivate', () => setActive(false)) : btn('Activate', () => setActive(true))))),
     h('h3', null, 'Projects'),
     p.projects.length ? table(['Project', 'Role', 'Status', 'Started', 'Target', 'Delivered', ...(can('finance', 'view') ? ['Fee'] : [])],
       p.projects.map((x: Row) => [can('projects', 'view') ? h('a', { class: 'link', href: `#projects/${x.id}` }, x.title) : x.title, x.is_lead ? 'Lead' : 'Team',
@@ -1841,27 +1909,33 @@ async function profile(id: string) {
       h('button', { class: 'btn btn--danger', type: 'button', onclick: remove }, 'Delete employee')));
 }
 
+const STARTING_RIGHTS = ['reviews:view', 'reviews:approve'];   // new employees moderate reviews by default
 function person(p?: Row) {
-  const ro = !can('employees', p ? 'edit' : 'add');
+  const named = can('employees', p ? 'edit' : 'add');
+  const rights = can('employees', 'manage'), reports = can('employees', 'approve');
+  const ro = !named && !rights && !reports;
   show(onSubmit(h('form', { class: 'form', novalidate: true },
     h('h2', null, p ? p.name : 'Add an employee'),
-    h('fieldset', { disabled: ro },
+    h('fieldset', { disabled: !named },
       input({ name: 'name', label: 'Name', required: true, max: 120 }, p?.name, {}),
       !p && input({ name: 'email', label: 'Email', type: 'email', required: true }, '', {}),
-      !p && input({ name: 'password', label: 'Temporary password', type: 'password', required: true, help: 'At least 8 characters. Share it privately; they can change it after signing in.' }, '', {}),
-      p && h('div', { class: 'field field--full' }, h('label', { for: 'f-report' }, 'Daily report email'),
-        opts([['off', 'Off'], ['limited', 'Limited: their assigned projects and permitted areas, no money'], ['complete', 'Complete: the founders’ report, including all company money']],
-          p.report ?? 'off', { id: 'f-report', name: 'report', disabled: !founderish() }),
-        h('span', { class: 'help' }, founderish() ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Only the founders change this.')),
+      !p && input({ name: 'password', label: 'Temporary password', type: 'password', required: true, help: 'At least 8 characters. Share it privately; they can change it after signing in.' }, '', {})),
+    p && h('fieldset', { disabled: !reports }, h('div', { class: 'field field--full' }, h('label', { for: 'f-report' }, 'Daily report email'),
+      opts([['off', 'Off'], ['limited', 'Limited: their assigned projects and permitted areas, no money'], ['complete', 'Complete: the founders’ report, including all company money']],
+        p.report ?? 'off', { id: 'f-report', name: 'report' }),
+      h('span', { class: 'help' }, reports ? 'Choosing Complete gives this person access to company-wide financial information.' : 'Changing this needs the Employees Approve box.'))),
+    h('fieldset', { disabled: !rights },
       h('div', { class: 'field field--full' }, h('span', { class: 'label' }, 'Access permissions'),
-        h('span', { class: 'help' }, 'Changes apply at once. Employees never publish, whatever is ticked here.'),
-        grid(p?.perms ?? ['reviews:view', 'reviews:approve'], p?.scopes))),
+        h('span', { class: 'help' }, rights ? 'Changes apply at once.' : `Changing permissions needs the Employees Manage box. ${p ? '' : 'They start with: Reviews, view and approve.'}`),
+        grid(p?.perms ?? STARTING_RIGHTS, p?.scopes))),
     h('div', { class: 'row' }, !ro && h('button', { class: 'btn', type: 'submit' }, 'Save'),
       h('a', { class: 'btn btn--quiet', href: p ? `#employees/${p.user_id}` : '#employees', onclick: () => p && profile(p.user_id) }, 'Back')),
   ), async (f, form) => {
-    const perms = new FormData(form).getAll('perm');
-    const scopes = Object.fromEntries(SCOPED.map((a) => [a, f[`scope_${a}`] === 'mine' ? 'mine' : 'all']));
-    if (p) return (await save(upd('staff', p.user_id, { name: f.name.trim(), perms, scopes, ...(founderish() ? { report: f.report } : {}) }, 'user_id'))) && profile(p.user_id);
+    // Only what this person may change is sent; the database checks each changed column again.
+    const perms = rights ? new FormData(form).getAll('perm') : p?.perms ?? STARTING_RIGHTS;
+    const scopes = rights ? Object.fromEntries(SCOPED.map((a) => [a, f[`scope_${a}`] === 'mine' ? 'mine' : 'all'])) : p?.scopes ?? {};
+    if (p) return (await save(upd('staff', p.user_id, { ...(named ? { name: f.name.trim() } : {}), ...(rights ? { perms, scopes } : {}),
+      ...(reports ? { report: f.report } : {}) }, 'user_id'))) && profile(p.user_id);
     if (f.password.length < 8) return msg('The temporary password needs at least 8 characters.');
     // Creating a login needs the service key, so this one step runs on the server (src/pages/api/admin/staff.ts).
     const res = await fetch('/api/admin/staff', {

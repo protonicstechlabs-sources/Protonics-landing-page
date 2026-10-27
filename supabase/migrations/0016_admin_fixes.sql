@@ -84,7 +84,7 @@ alter table reviews add column featured boolean not null default false;
 create or replace view public_reviews as
   select id, name, rating, body, label, work_post_id, offering_id, created_at, featured from reviews where status = 'approved';
 create trigger reviews_guard before update on reviews for each row execute function guard_columns('reviews:edit',
-  'status', 'reviews:approve', 'featured', 'reviews:manage');
+  'status', 'reviews:approve', 'label', 'reviews:approve', 'featured', 'reviews:manage');
 drop policy rev_moderate on reviews;
 create policy rev_moderate on reviews for update
   using (has_perm('reviews', 'approve') or has_perm('reviews', 'edit') or has_perm('reviews', 'manage'))

@@ -126,13 +126,13 @@ import Site from '../layouts/Site.astro';
       const art = el('article', null, 'project');
       const head = el('div', null, 'row');
       head.append(el('h3', p.title), el('span', statusLabel(p.status), 'tag'));
-      const terms: Terms = p.terms ?? { trial: true };
+      const terms: Terms = p.terms ?? { service: true };
       const deliverables = p.deliverables?.length ? (() => { const ul = el('ul', null, 'bullets'); p.deliverables.forEach((d: string) => ul.append(el('li', d))); return ul; })() : null;
       const paid = (p.payments ?? []).reduce((a: number, x: any) => a + (x.kind === 'refund' ? -x.amount : x.amount), 0);
       art.append(head, rows([
         ['Description', p.description], ['Requirements', p.requirements], ['Deliverables', deliverables],
         ['Started', day(p.started_on)], ['Target delivery', day(p.target_on)], ['Design approved', day(p.design_approved_on)],
-        ['Delivered', day(p.delivered_on)], ['Trial ends', terms.trial && p.delivered_on ? day(trialEndsOn(p.delivered_on, terms)) : null],
+        ['Delivered', day(p.delivered_on)], ['Trial ends', terms.service && p.delivered_on ? day(trialEndsOn(p.delivered_on, terms)) : null],
         ['Completed', day(p.completed_on)],
         ['Quoted', p.quoted_price != null ? inr(p.quoted_price) : null],
         ['Discount', Number(p.discount_pct) ? `${Number(p.discount_pct)}%` : null],
