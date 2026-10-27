@@ -8,7 +8,7 @@ import { httpsRedirect, securityHeaders } from './lib/server';
 const BOT = /bot|crawl|spider|slurp|preview|monitor|headless|curl|wget|python|httpclient|lighthouse/i;
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
-  const secure = httpsRedirect(ctx.url);
+  const secure = httpsRedirect(ctx.url, ctx.request.method);
   if (secure) return Response.redirect(secure, 301);
   const res = await next();
   for (const [k, v] of Object.entries(securityHeaders(env.SUPABASE_URL || ''))) res.headers.set(k, v);
