@@ -144,7 +144,7 @@ describe('search engines (audit 22 Oct)', () => {
 });
 
 describe('security headers (audit 22 Oct)', () => {
-  it('lock framing, sniffing and referrers, and only allow this site, Supabase and Turnstile', async () => {
+  it('lock framing, sniffing and referrers, and only allow this site, Supabase, Turnstile and Web Analytics', async () => {
     const { securityHeaders } = await import('../src/lib/server');
     const h = securityHeaders('https://db.test');
     expect(h['Strict-Transport-Security']).toBe('max-age=86400'); // 1 day while the domain is new (D118)
@@ -152,8 +152,9 @@ describe('security headers (audit 22 Oct)', () => {
     expect(h['X-Frame-Options']).toBe('SAMEORIGIN');
     expect(h['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
     const csp = Object.fromEntries(h['Content-Security-Policy'].split('; ').map((d) => [d.split(' ')[0], d.split(' ').slice(1)]));
-    expect(csp['connect-src']).toEqual(["'self'", 'https://db.test']);
+    expect(csp['connect-src']).toEqual(["'self'", 'https://db.test', 'https://cloudflareinsights.com']);
     expect(csp['script-src']).toContain('https://challenges.cloudflare.com');
+    expect(csp['script-src']).toContain('https://static.cloudflareinsights.com'); // Cloudflare Web Analytics, cookie-less (D131)
     expect(csp['frame-src']).toEqual(['https://challenges.cloudflare.com']);
     expect(csp['frame-ancestors']).toEqual(["'self'"]);
     expect(csp['object-src']).toEqual(["'none'"]);

@@ -85,16 +85,17 @@ export const dbMessage = (msg = '') =>
   : 'Something went wrong on our side. Please try again, or message us on WhatsApp.';
 
 // Security headers on every page and API answer (audit 22 Oct 2026). The policy allows this site, Supabase
-// (data and sign-in) and Cloudflare Turnstile; images may be any https address staff enter in /admin.
+// (data and sign-in), Cloudflare Turnstile and Cloudflare Web Analytics (cookie-less beacon, D131); images may be
+// any https address staff enter in /admin.
 // Inline scripts and styles stay allowed: Astro inlines small ones, and the theme is set before first paint.
 export const securityHeaders = (supabaseUrl: string): Record<string, string> => ({
   'Content-Security-Policy': [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://static.cloudflareinsights.com",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "font-src 'self'",
-    `connect-src 'self'${supabaseUrl ? ` ${new URL(supabaseUrl).origin}` : ''}`,
+    `connect-src 'self'${supabaseUrl ? ` ${new URL(supabaseUrl).origin}` : ''} https://cloudflareinsights.com`,
     'frame-src https://challenges.cloudflare.com',
     "frame-ancestors 'self'",
     "base-uri 'self'",
