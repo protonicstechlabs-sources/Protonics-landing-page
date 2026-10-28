@@ -88,9 +88,24 @@ describe('public visitor', () => {
     }
   });
   it('sees approved reviews only, and never an email address', async () => {
-    const { rows, fields } = await as('anon', 'select * from public_reviews');
+    const { rows, fields } = await as('anon', 'select * from public_reviews()');
     expect(rows.map((r) => r.name)).toEqual(['Asha']);
     expect(fields.map((f) => f.name)).not.toContain('email');
+    expect((await as('customer', 'select name from public_reviews()')).rows.map((r) => r.name)).toEqual(['Asha']);
+  });
+  it('reaches staff-only lists through functions only: anon is refused, a customer gets nothing (0018)', async () => {
+    for (const fn of ['my_projects()', 'project_team()']) {
+      expect(await fails(as('anon', `select * from ${fn}`))).toMatch(/permission denied/);
+      expect((await as('customer', `select * from ${fn}`)).rows).toHaveLength(0);
+    }
+    for (const sql of [`update reviews set body = 'x'`, 'delete from reviews', `insert into reviews (name, rating, body) values ('x', 1, 'x')`]) {
+      expect(await fails(as('anon', sql))).toMatch(/permission denied/);
+    }
+  });
+  it('no public view runs with its owner’s rights (Security Advisor: security_definer_view, 0018)', async () => {
+    const views = await db.query(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('v', 'm') and not coalesce(c.reloptions @> '{security_invoker=true}', false)`);
+    expect(views.rows).toEqual([]);
   });
   it('cannot call the submit functions (only the server can, after the captcha)', async () => {
     expect(await fails(as('anon', `select submit_enquiry($1, 'x')`, [enquiry()]))).toMatch(/permission denied/);
@@ -419,7 +434,7 @@ describe('money (slice 10)', () => {
   it('founders record customers, projects and payments; visitors see nothing', async () => {
     const r = await as('founder', `insert into payments (project_id, amount, method, paid_on, reference) values ($1, 400000, 'upi', '2026-01-02', 'UTR123') returning created_by`, [P]);
     expect(r.rows[0].created_by).toBe(ids.founder);
-    for (const t of ['customers', 'projects', 'payments', 'expenses', 'employee_payments', 'assignments', 'my_projects']) {
+    for (const t of ['customers', 'projects', 'payments', 'expenses', 'employee_payments', 'assignments']) {
       expect(await fails(as('anon', `select * from ${t}`))).toMatch(/permission denied/);
     }
   });
@@ -430,12 +445,12 @@ describe('money (slice 10)', () => {
     for (const t of ['customers', 'projects', 'payments', 'expenses']) expect((await as('employee', `select * from ${t}`)).rows).toHaveLength(0);
   });
   it('an employee sees only assigned projects, without prices, and their own fee', async () => {
-    const { rows, fields } = await as('employee', `select * from my_projects`);
+    const { rows, fields } = await as('employee', `select * from my_projects()`);
     expect(rows.map((r) => r.title)).toEqual(['Website']);
     expect(fields.map((f) => f.name)).not.toContain('agreed_price');
     expect(fields.map((f) => f.name)).not.toContain('terms');
     expect((await as('employee', `select fee from assignments`)).rows).toEqual([{ fee: 300000 }]);
-    expect((await as('customer', `select * from my_projects`)).rows).toHaveLength(0);
+    expect((await as('customer', `select * from my_projects()`)).rows).toHaveLength(0);
   });
   it('employee pay becomes an expense linked to the project and follows edits', async () => {
     const { rows } = await as('founder', `insert into employee_payments (staff_id, project_id, amount, paid_on) values ($1, $2, 100000, '2026-01-05') returning id`, [ids.employee, P]);
@@ -592,10 +607,18 @@ describe('recurring billing and overdue (slice 11)', () => {
     expect((await db.query(`select paid_on from dues where id = $1`, [due])).rows[0].paid_on).toBeNull();
   });
   it('labels: customers who missed a due date have no good history; only finance staff see labels', async () => {
-    const { rows } = await as('founder', `select id, verified, good_history from customer_labels where id in ($1, $2) order by id`, [C, C2]);
+    const { rows } = await as('founder', `select id, verified, good_history from customer_labels() where id in ($1, $2) order by id`, [C, C2]);
     expect(rows.map((r) => r.good_history)).toEqual([false, false]);
     expect(rows.every((r) => r.verified === false)).toBe(true);
-    expect((await as('employee', `select * from customer_labels`)).rows).toHaveLength(0);
+    expect((await as('employee', `select * from customer_labels()`)).rows).toHaveLength(0);
+  });
+  it('labels are not exposed: anon is refused, a customer gets nothing, and no public view reads auth.users (0017)', async () => {
+    expect(await fails(as('anon', `select * from customer_labels()`))).toMatch(/permission denied/);
+    expect((await as('customer', `select * from customer_labels()`)).rows).toHaveLength(0);
+    const views = await db.query(`select distinct v.relname from pg_depend d join pg_rewrite r on r.oid = d.objid
+      join pg_class v on v.oid = r.ev_class join pg_namespace n on n.oid = v.relnamespace
+      where d.refobjid = 'auth.users'::regclass and n.nspname = 'public'`);
+    expect(views.rows).toEqual([]);
   });
   it('only the server can run the billing check or read the email queue', async () => {
     expect(await as('service', `select billing_tick(null) as r`).then((r) => r.rows[0].r)).toHaveProperty('dues_created');
@@ -1353,11 +1376,11 @@ describe('team permissions, scopes and employees (Admin v2 Addendum 2, migration
 
   it('the project team (without fees) is visible with the project; fees stay Money-only', async () => {
     await perms('{projects:view}', { projects: 'mine' });
-    const team = (await as('employee', `select project_id, name, is_lead from project_team`)).rows;
+    const team = (await as('employee', `select project_id, name, is_lead from project_team()`)).rows;
     expect(team).toContainEqual({ project_id: mineP, name: 'E', is_lead: false });
     expect(team.some((t) => t.project_id === otherP)).toBe(false);
     expect((await as('employee', `select distinct staff_id from assignments`)).rows).toEqual([{ staff_id: ids.employee }]);   // only their own rows, as before (My work)
-    expect((await as('employee', `select * from project_team`)).fields.map((f) => f.name)).not.toContain('fee');
+    expect((await as('employee', `select * from project_team()`)).fields.map((f) => f.name)).not.toContain('fee');
   });
 
   it('leads: removing view hides them, removing edit blocks status changes', async () => {
@@ -1417,7 +1440,7 @@ describe('team permissions, scopes and employees (Admin v2 Addendum 2, migration
     await as('founder', `update staff set deleted_at = now() where user_id = $1`, [X]);   // the endpoint does this, then removes the login
     await Q(`delete from auth.users where id = $1`, [X]);
     expect((await Q(`select active, deleted_at is not null as gone from staff where user_id = $1`, [X])).rows[0]).toEqual({ active: false, gone: true });
-    expect((await as('founder', `select name, former from project_team where staff_id = $1`, [X])).rows).toEqual([{ name: 'Leaver', former: true }]);
+    expect((await as('founder', `select name, former from project_team() where staff_id = $1`, [X])).rows).toEqual([{ name: 'Leaver', former: true }]);
     expect(await fails(as('founder', `update staff set active = true where user_id = $1`, [X]))).toMatch(/former_employee/);
     expect((await as('founder', `select employee_profile($1) as p`, [X])).rows[0].p).toMatchObject({ email: null, deleted_at: expect.any(String) });
   });
@@ -1700,5 +1723,69 @@ describe('admin fixes (migration 0016): Whose on Money and History, Enable/Disab
       resources_price: 300000, wages_price: 600000, maintenance_price: 100000, discount_pct: 0 })])).rows[0].id;
     expect((await Q(`select resources_price, quoted_price, agreed_price from projects where id = $1`, [pid])).rows[0])
       .toEqual({ resources_price: 300000, quoted_price: 1000000, agreed_price: 1000000 });
+  });
+});
+
+describe('function rights (Security Advisor warnings, migration 0019)', () => {
+  const callable = async (role, definerOnly = false) => (await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and has_function_privilege($1, p.oid, 'execute') ${definerOnly ? 'and p.prosecdef' : ''}
+    order by 1`, [role])).rows.map((r) => r.proname);
+
+  it('every function has a fixed search_path', async () => {
+    const { rows } = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and not coalesce(array_to_string(p.proconfig, ',') like '%search_path=%', false)`);
+    expect(rows).toEqual([]);
+  });
+  it('trigger functions can only run as triggers', async () => {
+    const { rows } = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prorettype = 'trigger'::regtype
+        and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))`);
+    expect(rows).toEqual([]);
+  });
+  it('a visitor can call only the public reviews and the two checks inside the public tables’ policies', async () => {
+    expect(await callable('anon')).toEqual(['has_perm', 'is_live', 'public_reviews']);
+  });
+  it('signed-in users can call only what the admin, customer pages and policies use; each checks who is calling', async () => {
+    const definers = await callable('authenticated', true);
+    expect(definers).toEqual(['add_leads', 'analytics', 'begin_admin_login', 'begin_login', 'client_projects', 'convert_enquiry',
+      'customer_labels', 'delete_enquiry', 'employee_profile', 'finish_admin_login', 'finish_login', 'has_consent', 'has_perm',
+      'is_founder', 'is_staff', 'my_projects', 'privacy_request_done', 'project_team', 'public_reviews', 'report_data',
+      'reschedule_enquiry', 'restore_enquiry', 'scope_all', 'sees_client', 'sees_money', 'sees_project', 'verified_session']);
+    const { rows } = await db.query(`select proname, prosrc from pg_proc where proname = any($1) and proname <> 'public_reviews'`, [definers]);
+    const unchecked = rows.filter((r) => !/auth\.uid\(\)|auth\.jwt\(\)|has_perm\(|is_founder\(\)|is_staff\(\)|scope_all\(|sees_project\(|customer_ready\(\)|staff_session\(\)|finish_login\(\)/.test(r.prosrc));
+    expect(unchecked.map((r) => r.proname)).toEqual([]);
+    expect(await callable('authenticated')).toEqual([...definers, 'customer_ok', 'customer_ready', 'is_live', 'to_e164', 'used_method', 'valid_perms'].sort());
+  });
+  it('site images can’t be listed through the API (their public addresses still work)', async () => {
+    await db.query(`insert into storage.objects (bucket_id, name) values ('site-media', 'hero.jpg')`);
+    expect((await as('anon', `select name from storage.objects where bucket_id = 'site-media'`)).rows).toEqual([]);
+    expect((await as('customer', `select name from storage.objects where bucket_id = 'site-media'`)).rows).toEqual([]);
+    expect((await as('founder', `select name from storage.objects where bucket_id = 'site-media' and name = 'hero.jpg'`)).rows).toHaveLength(1);
+    expect((await db.query(`select public from storage.buckets where id = 'site-media'`)).rows).toEqual([{ public: true }]);
+  });
+});
+
+describe('server-only tables (Security Advisor rls_enabled_no_policy, migration 0020)', () => {
+  it('every table with row-level security has a policy', async () => {
+    const { rows } = await db.query(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid)`);
+    expect(rows).toEqual([]);
+  });
+  it('consents, logins and retention notices deny visitors and signed-in users outright', async () => {
+    const { rows } = await db.query(`select tablename, cmd, roles::text[] roles, qual, with_check from pg_policies
+      where tablename in ('consents', 'logins', 'retention_notices') order by tablename`);
+    expect(rows).toEqual(['consents', 'logins', 'retention_notices'].map((tablename) =>
+      ({ tablename, cmd: 'ALL', roles: ['anon', 'authenticated'], qual: 'false', with_check: 'false' })));
+    for (const t of ['consents', 'logins', 'retention_notices']) {
+      expect(await fails(as('anon', `select * from ${t}`))).toMatch(/permission denied/);
+      expect(await fails(as('customer', `select * from ${t}`))).toMatch(/permission denied/);
+    }
+  });
+  it('the live-only login tables (left from 0006) get the same policy, and 0020 can run again', async () => {
+    await db.exec(`create table login_locks (key_hash text primary key); alter table login_locks enable row level security;`);
+    await db.exec(readFileSync(new URL('0020_server_only_tables.sql', dir), 'utf8'));
+    expect((await db.query(`select tablename from pg_policies where policyname like '%_server_only' order by 1`)).rows.map((r) => r.tablename))
+      .toEqual(['consents', 'login_locks', 'logins', 'retention_notices']);
+    await db.exec('drop table login_locks');
   });
 });

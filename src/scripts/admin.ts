@@ -1075,10 +1075,10 @@ async function loadMoney(): Promise<Money | null> {
     sb.from('dues').select('*').order('due_on', { ascending: false }),
     sb.from('alerts').select('*').order('created_at', { ascending: false }).limit(100),
     sb.from('billing_tasks').select('*').order('created_at', { ascending: false }).limit(200),
-    sb.from('customer_labels').select('*'),
+    sb.rpc('customer_labels'),
     sb.from('app_settings').select('*'),
     sb.from('staff').select('user_id, name, active, deleted_at').order('name'),
-    sb.from('project_team').select('*'),
+    sb.rpc('project_team'),
   ]);
   const bad = r.find((x) => x.error);
   if (bad) return msg(why(bad.error!.message)), null;
@@ -1086,7 +1086,7 @@ async function loadMoney(): Promise<Money | null> {
   const offerings = offeringRows.map((o: Row) => ({ ...o, payment_policy: policies.find((p: Row) => p.offering_id === o.id)?.policy }));
   const settings = Object.fromEntries(settingRows.map((x: Row) => [x.key, x.value]));
   const queued = (await sb.from('email_queue').select('id', { count: 'exact', head: true }).is('sent_at', null)).count ?? 0;
-  const approved = (await sb.from('public_reviews').select('id', { count: 'exact', head: true })).count ?? 0;
+  const approved = (await sb.rpc('public_reviews')).data?.length ?? 0;
   const pending = can('reviews', 'view') ? (await sb.from('reviews').select('id', { count: 'exact', head: true }).eq('status', 'pending')).count : null;
   // Staff rows are visible only to people who can see Employees; the project team view names everyone on a project.
   const staff: Row = Object.fromEntries([...team, ...people].map((x: Row) => [x.staff_id ?? x.user_id, x.name + (x.former || x.deleted_at ? ' (Former employee)' : '')]));
@@ -1549,7 +1549,7 @@ function expenseList(m: Money) {
 // Employees without finance access: their assigned projects (no prices) and their own pay (REQUIREMENTS §15, §18).
 async function mine() {
   const [p, a, pay] = await Promise.all([
-    sb.from('my_projects').select('*'), sb.from('assignments').select('*').eq('staff_id', me.user_id),
+    sb.rpc('my_projects'), sb.from('assignments').select('*').eq('staff_id', me.user_id),
     sb.from('employee_payments').select('*').eq('staff_id', me.user_id).order('paid_on', { ascending: false }),
   ]);
   const projects = p.data ?? [];

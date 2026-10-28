@@ -8,7 +8,7 @@ const { SUPABASE_URL: url, SUPABASE_ANON_KEY: anon, SUPABASE_SERVICE_ROLE_KEY: s
 const sql = readdirSync('supabase/migrations').map((f) => readFileSync(`supabase/migrations/${f}`, 'utf8')).join('\n');
 const want = {
   tables: [...sql.matchAll(/create table (\w+)/g)].map((m) => m[1]),
-  views: [...sql.matchAll(/create view (\w+)/g)].map((m) => m[1]),
+  views: [...sql.matchAll(/create view (\w+)/g)].map((m) => m[1]).filter((v) => !sql.includes(`drop view ${v};`)),
   functions: [...new Set([...sql.matchAll(/create function (\w+)\(/g)].map((m) => m[1]))],
 };
 
