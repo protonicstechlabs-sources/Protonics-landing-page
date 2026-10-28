@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { AxeBuilder } from '@axe-core/playwright';
 
-const BASE = process.env.A11Y_URL ?? 'https://protonics-web.protonicstechlabs.workers.dev';
+const BASE = process.env.A11Y_URL ?? 'https://protonics.co.in';
 const browser = await chromium.launch({ channel: 'chrome' });
 after(() => browser.close());
 

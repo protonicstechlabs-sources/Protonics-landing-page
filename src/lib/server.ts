@@ -101,7 +101,7 @@ export const securityHeaders = (supabaseUrl: string): Record<string, string> => 
     "form-action 'self'",
     "object-src 'none'",
   ].join('; '),
-  'Strict-Transport-Security': 'max-age=31536000',
+  'Strict-Transport-Security': 'max-age=86400', // 1 day while the domain is new; raise to 31536000 after 7 days without HTTPS problems (D118)
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -109,5 +109,9 @@ export const securityHeaders = (supabaseUrl: string): Record<string, string> => 
 });
 
 // Plain http is sent to https (HSTS only protects a visitor after their first secure visit). Not on this computer.
-export const httpsRedirect = (url: URL) =>
-  url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? `https://${url.host}${url.pathname}${url.search}` : null;
+// Page loads on the old workers.dev address and on www go to the same page on the domain (domain move, D117);
+// form posts from a tab still open on the old address go through, and branch previews stay where they are.
+const OLD_HOSTS = ['protonics-web.protonicstechlabs.workers.dev', 'www.protonics.co.in'];
+export const httpsRedirect = (url: URL, method = 'GET') =>
+  OLD_HOSTS.includes(url.hostname) && ['GET', 'HEAD'].includes(method) ? `https://protonics.co.in${url.pathname}${url.search}`
+  : url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? `https://${url.host}${url.pathname}${url.search}` : null;

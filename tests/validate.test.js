@@ -147,7 +147,7 @@ describe('security headers (audit 22 Oct)', () => {
   it('lock framing, sniffing and referrers, and only allow this site, Supabase and Turnstile', async () => {
     const { securityHeaders } = await import('../src/lib/server');
     const h = securityHeaders('https://db.test');
-    expect(h['Strict-Transport-Security']).toBe('max-age=31536000');
+    expect(h['Strict-Transport-Security']).toBe('max-age=86400'); // 1 day while the domain is new (D118)
     expect(h['X-Content-Type-Options']).toBe('nosniff');
     expect(h['X-Frame-Options']).toBe('SAMEORIGIN');
     expect(h['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
@@ -214,6 +214,16 @@ describe('https only (launch-ready, phase 4)', () => {
     expect(httpsRedirect(new URL('https://protonics.test/contact'))).toBeNull();
     expect(httpsRedirect(new URL('http://localhost:4321/'))).toBeNull();
     expect(httpsRedirect(new URL('http://127.0.0.1:4321/'))).toBeNull();
+  });
+  it('workers.dev and www page loads go to the same page on protonics.co.in; form posts and previews stay', async () => {
+    const { httpsRedirect } = await import('../src/lib/server');
+    const old = 'https://protonics-web.protonicstechlabs.workers.dev/services/seo?x=1';
+    expect(httpsRedirect(new URL(old), 'GET')).toBe('https://protonics.co.in/services/seo?x=1');
+    expect(httpsRedirect(new URL(old), 'HEAD')).toBe('https://protonics.co.in/services/seo?x=1');
+    expect(httpsRedirect(new URL('http://www.protonics.co.in/contact'), 'GET')).toBe('https://protonics.co.in/contact');
+    expect(httpsRedirect(new URL('https://protonics-web.protonicstechlabs.workers.dev/api/enquiry'), 'POST')).toBeNull();
+    expect(httpsRedirect(new URL('https://abc123-protonics-web.protonicstechlabs.workers.dev/'), 'GET')).toBeNull();
+    expect(httpsRedirect(new URL('https://protonics.co.in/contact'), 'GET')).toBeNull();
   });
 });
 
