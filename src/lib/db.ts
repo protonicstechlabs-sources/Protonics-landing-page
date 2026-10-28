@@ -64,7 +64,7 @@ export async function work(): Promise<WorkPost[]> {
 
 export async function reviews(): Promise<Review[]> {
   if (!configured) return [];
-  return keep('reviews', () => publicDb().from('public_reviews').select('*').order('featured', { ascending: false }).order('created_at', { ascending: false }).then(must<Review[]>)).catch(orElse('reviews', []));
+  return keep('reviews', () => publicDb().rpc('public_reviews').then(must<Review[]>)).catch(orElse('reviews', []));
 }
 
 export async function hasFiles(offeringId: string) {
