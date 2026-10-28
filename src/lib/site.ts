@@ -44,6 +44,11 @@ export const orgSchema = (origin: string) => ({
   address: { '@type': 'PostalAddress', addressLocality: 'Chennai', addressRegion: 'Tamil Nadu', addressCountry: 'IN' },
   areaServed: [{ '@type': 'City', name: 'Chennai' }, { '@type': 'Country', name: 'India' }],
 });
+// The site's name for Google's search results (SEO audit 29 Oct 2026).
+export const websiteSchema = (origin: string) => ({ '@context': 'https://schema.org', '@type': 'WebSite', name: site.name, url: new URL('/', origin).href });
+
+// One address per page: /services/ serves the same page as /services, so canonical and og:url drop the slash.
+export const pagePath = (pathname: string) => pathname.replace(/(.)\/+$/, '$1');
 
 // Service pages (launch-ready, phase 5).
 export const serviceSchema = (origin: string, o: { name: string; summary: string | null; slug: string }, category?: string) => ({
@@ -66,6 +71,13 @@ export const breadcrumbSchema = (origin: string, trail: [string, string][]) => (
 
 // Search engines: the sitemap and robots.txt name whichever address serves the site (workers.dev now, the
 // domain later). /admin is left out on purpose: it sends noindex, and robots.txt is public.
+// Public pages plus every live service, product and Our Work post. /products and /work join once they have
+// something to show; until then they're "coming soon" pages that send noindex (SEO audit 29 Oct 2026).
+export const sitemapPaths = (offerings: { kind: string; slug: string }[], posts: { slug: string }[]) => [
+  '/', '/services', ...(offerings.some((o) => o.kind === 'product') ? ['/products'] : []), ...(posts.length ? ['/work'] : []),
+  '/reviews', '/contact', '/enquiry', '/privacy', '/terms', '/refunds',
+  ...offerings.map((o) => `/${o.kind === 'product' ? 'products' : 'services'}/${o.slug}`), ...posts.map((p) => `/work/${p.slug}`),
+];
 const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 export const sitemapXml = (origin: string, paths: string[]) =>
   '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

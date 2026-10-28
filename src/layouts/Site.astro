@@ -1,13 +1,13 @@
 ---
 import '../styles/global.css';
 import jost from '../assets/fonts/jost-latin.woff2?url';
-import { orgSchema, site, supportGmail, supportMail, WA_HELLO, waLink } from '../lib/site';
+import { orgSchema, pagePath, site, supportGmail, supportMail, WA_HELLO, waLink, websiteSchema } from '../lib/site';
 
 // schema: extra structured data for this page; noindex: keep sign-in and account pages out of search.
 interface Props { title?: string; description?: string; schema?: object[]; noindex?: boolean }
 const { title, description = 'Protonics Tech Labs builds AI agents, automation, websites, apps and technical products that help small businesses grow.', schema = [], noindex = false } = Astro.props;
-const pageTitle = title ? `${title} · Protonics Tech Labs` : 'Protonics Tech Labs · Helping businesses grow through technology';
-const path = Astro.url.pathname;
+const pageTitle = title ? `${title} · Protonics Tech Labs` : 'AI agents, automation, websites and apps · Protonics Tech Labs';
+const path = pagePath(Astro.url.pathname);
 const nav = [
   ['/services', 'Services'], ['/products', 'Products'], ['/work', 'Our Work'], ['/reviews', 'Reviews'], ['/contact', 'Contact'],
 ];
@@ -34,8 +34,8 @@ const wa = waLink(WA_HELLO);
   {noindex && <meta name="robots" content="noindex">}
   {site.googleVerification && <meta name="google-site-verification" content={site.googleVerification}>}
   {site.bingVerification && <meta name="msvalidate.01" content={site.bingVerification}>}
-  <link rel="canonical" href={new URL(path, Astro.url.origin)}>
-  {[...(path === '/' ? [orgSchema(Astro.url.origin)] : []), ...schema].map((s) => <script type="application/ld+json" set:html={JSON.stringify(s).replace(/</g, '\\u003c')} />)}
+  {!noindex && <link rel="canonical" href={new URL(path, Astro.url.origin)}>}
+  {[...(path === '/' ? [orgSchema(Astro.url.origin), websiteSchema(Astro.url.origin)] : []), ...schema].map((s) => <script type="application/ld+json" set:html={JSON.stringify(s).replace(/</g, '\\u003c')} />)}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
   {site.turnstileSiteKey && <meta name="turnstile" content={site.turnstileSiteKey}>}
