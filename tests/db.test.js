@@ -1764,3 +1764,28 @@ describe('function rights (Security Advisor warnings, migration 0019)', () => {
     expect((await db.query(`select public from storage.buckets where id = 'site-media'`)).rows).toEqual([{ public: true }]);
   });
 });
+
+describe('server-only tables (Security Advisor rls_enabled_no_policy, migration 0020)', () => {
+  it('every table with row-level security has a policy', async () => {
+    const { rows } = await db.query(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid)`);
+    expect(rows).toEqual([]);
+  });
+  it('consents, logins and retention notices deny visitors and signed-in users outright', async () => {
+    const { rows } = await db.query(`select tablename, cmd, roles::text[] roles, qual, with_check from pg_policies
+      where tablename in ('consents', 'logins', 'retention_notices') order by tablename`);
+    expect(rows).toEqual(['consents', 'logins', 'retention_notices'].map((tablename) =>
+      ({ tablename, cmd: 'ALL', roles: ['anon', 'authenticated'], qual: 'false', with_check: 'false' })));
+    for (const t of ['consents', 'logins', 'retention_notices']) {
+      expect(await fails(as('anon', `select * from ${t}`))).toMatch(/permission denied/);
+      expect(await fails(as('customer', `select * from ${t}`))).toMatch(/permission denied/);
+    }
+  });
+  it('the live-only login tables (left from 0006) get the same policy, and 0020 can run again', async () => {
+    await db.exec(`create table login_locks (key_hash text primary key); alter table login_locks enable row level security;`);
+    await db.exec(readFileSync(new URL('0020_server_only_tables.sql', dir), 'utf8'));
+    expect((await db.query(`select tablename from pg_policies where policyname like '%_server_only' order by 1`)).rows.map((r) => r.tablename))
+      .toEqual(['consents', 'login_locks', 'logins', 'retention_notices']);
+    await db.exec('drop table login_locks');
+  });
+});
