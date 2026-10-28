@@ -114,7 +114,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 /* Card-ish tile that links somewhere */
 .go-tile { display: flex; flex-direction: column; gap: 14px; text-decoration: none; min-height: 240px; transition: background-color 250ms; }
 .go-tile:hover { background: var(--surface-2); }
-.go-tile h3 { font-size: clamp(1.5rem, 1rem + 1.6vw, 2.5rem); max-width: 20ch; padding-right: 52px; }
+.go-tile :is(h2, h3) { font-size: clamp(1.5rem, 1rem + 1.6vw, 2.5rem); max-width: 20ch; padding-right: 52px; }
 .go-tile .go {
   position: absolute; top: var(--pad); right: var(--pad); width: 44px; height: 44px; border-radius: 999px;
   display: grid; place-items: center; background: var(--bg); transition: transform 300ms var(--ease-out), background-color 250ms;
@@ -138,7 +138,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 
 /* Empty states */
 .empty { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; min-height: 260px; }
-.empty h3 { font-size: clamp(1.5rem, 1rem + 1.6vw, 2.5rem); }
+.empty :is(h2, h3) { font-size: clamp(1.5rem, 1rem + 1.6vw, 2.5rem); }
 
 /* ===== Forms ===== */
 .form { background: var(--surface); padding: var(--pad); display: grid; gap: 20px; }
@@ -168,7 +168,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 .gmail { font-size: var(--step-small); white-space: nowrap; }
 .form-error { background: var(--danger); color: var(--bg); padding: 14px 16px; font-weight: 500; }
 .form-ok { display: grid; gap: 12px; padding: 24px 0; }
-.form-ok h3 { font-size: var(--step-head); }
+.form-ok :is(h2, h3) { font-size: var(--step-head); }
 .stars { display: flex; gap: 4px; }
 .stars label { cursor: pointer; font-size: 2rem; line-height: 1; color: var(--surface-2); display: flex; }
 .star-row { display: inline-flex; gap: 2px; color: var(--accent); vertical-align: middle; }
@@ -178,8 +178,9 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 .stars label:has(~ label:hover), .stars label:hover,
 .stars:not(:hover) label:has(~ label input:checked), .stars:not(:hover) label:has(input:checked) { color: var(--accent); }
 
-/* ===== Reveal (content stays visible without JS and under reduced motion) ===== */
-.js [data-reveal] {
+/* ===== Reveal (content stays visible without JS and under reduced motion) =====
+   Page titles (h1) never wait for it: they're the largest thing on screen, so hiding them delayed LCP to 3.7 s on phones. */
+.js [data-reveal]:not(h1) {
   opacity: 0; transform: translateY(24px);
   transition: opacity 700ms var(--ease-out), transform 700ms var(--ease-out);
   transition-delay: calc(var(--i, 0) * 75ms);
@@ -188,7 +189,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-  .js [data-reveal] { opacity: 1; transform: none; }
+  .js [data-reveal]:not(h1) { opacity: 1; transform: none; }
   @view-transition { navigation: none; }
 }
 
@@ -200,5 +201,5 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
   .board > .half { grid-column: span 1 !important; }
   .form fieldset { grid-template-columns: 1fr; }
   .go-tile .go { display: none; }
-  .go-tile h3 { padding-right: 0; }
+  .go-tile :is(h2, h3) { padding-right: 0; }
 }

@@ -168,6 +168,10 @@ describe('sitemap and robots (audit 22 Oct)', () => {
     expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);
     expect(xml).toContain('<url><loc>https://example.test/services/seo</loc></url>');
     expect(xml).toContain('<loc>https://example.test/work/a&amp;b</loc>');
+    const { sitemapPaths } = await import('../src/lib/site');
+    expect(sitemapPaths([{ kind: 'service', slug: 'seo' }], [])).toEqual(['/', '/services', '/reviews', '/contact', '/enquiry', '/privacy', '/terms', '/refunds', '/services/seo']);
+    const full = sitemapPaths([{ kind: 'service', slug: 'seo' }, { kind: 'product', slug: 'kit' }], [{ slug: 'shop' }]);
+    expect(full).toEqual(expect.arrayContaining(['/products', '/work', '/products/kit', '/work/shop']));
     expect(robotsTxt('https://example.test')).toBe('User-agent: *\nDisallow: /api/\nDisallow: /account\n\nSitemap: https://example.test/sitemap.xml\n');
   });
 });
@@ -188,6 +192,14 @@ describe('structured data and verification (launch-ready, phase 5)', () => {
     const o = orgSchema('https://example.test');
     expect(o.areaServed).toEqual([{ '@type': 'City', name: 'Chennai' }, { '@type': 'Country', name: 'India' }]);
     expect(o.address.streetAddress).toBeUndefined();
+  });
+  it('the home page names the site for search results (SEO audit 29 Oct)', async () => {
+    const { websiteSchema } = await import('../src/lib/site');
+    expect(websiteSchema('https://example.test')).toEqual({ '@context': 'https://schema.org', '@type': 'WebSite', name: 'Protonics Tech Labs', url: 'https://example.test/' });
+  });
+  it('a trailing slash is not a second page: canonical drops it (SEO audit 29 Oct)', async () => {
+    const { pagePath } = await import('../src/lib/site');
+    expect(['/', '/services', '/services/', '/services/seo//', '/work/'].map(pagePath)).toEqual(['/', '/services', '/services', '/services/seo', '/work']);
   });
   it('service pages describe the service and their place in the site', async () => {
     const { serviceSchema, breadcrumbSchema } = await import('../src/lib/site');

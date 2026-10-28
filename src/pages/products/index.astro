@@ -10,7 +10,7 @@ const shown = filter && types[filter] ? all.filter((o) => o.product_type === fil
 const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download: 'Download' } as const;
 ---
-<Site title="Products" description="Protonics Tech Labs' technical products: hardware, software, and integrated solutions.">
+<Site title="Products" description="Protonics Tech Labs' technical products: hardware, software, and integrated solutions." noindex={!all.length}>
   <header class="page-head">
     <h1 data-reveal>Products</h1>
     <p data-reveal style="--i:1">Hardware, software, and both working together.</p>
@@ -25,13 +25,13 @@ const actionName = { enquiry: 'Enquire', waitlist: 'Join the waitlist', download
       <a class="tile go-tile span-4" href={`/products/${p.slug}`} data-reveal style={`--i:${i % 6}`}>
         <span class="go" aria-hidden="true"><Fragment set:html={arrow} /></span>
         {p.images[0] && <img class="pimg" src={p.images[0]} alt="" width="640" height="400" loading="lazy">}
-        <h3>{p.name}</h3>
+        <h2>{p.name}</h2>
         {p.summary && <p>{p.summary}</p>}
         <p class="muted meta">{p.product_type ? types[p.product_type] : 'Product'} · {actionName[p.action]}</p>
       </a>
     )) : (
       <div class="tile empty span-12">
-        <h3>{all.length ? 'No products of this kind yet' : 'Products are coming soon'}</h3>
+        <h2>{all.length ? 'No products of this kind yet' : 'Products are coming soon'}</h2>
         <p class="muted">Want something built for your business in the meantime? <a href="/enquiry">Tell us about your project</a>.</p>
       </div>
     )}

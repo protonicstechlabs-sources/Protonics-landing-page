@@ -27,7 +27,7 @@ const shown = filter && labels[filter] ? all.filter((r) => r.label === filter) :
         <figcaption><strong>{r.name}</strong> <span class="muted">· {labels[r.label]}</span></figcaption>
       </figure>
     )) : (
-      <div class="tile empty span-12"><h3>{all.length ? 'No reviews with this label yet' : 'Reviews will appear here once approved'}</h3></div>
+      <div class="tile empty span-12"><h2>{all.length ? 'No reviews with this label yet' : 'Reviews will appear here once approved'}</h2></div>
     )}
   </div>
 
