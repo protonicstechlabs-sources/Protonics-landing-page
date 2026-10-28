@@ -1,7 +1,7 @@
 -- Security Advisor "auth_users_exposed" (28 Oct): the public view customer_labels read auth.users through the API.
 -- It becomes a function with the same columns and rows (still finance:view only), which the API can't browse as a
 -- table, and anon can't call. Run it immediately before merging the PR: until the deploy finishes, the old admin's
--- Money and Clients screens show an error. (DECISIONS D123.) Rollback: supabase/rollbacks/0017_customer_labels_private_rollback.sql
+-- Money and Clients screens show an error. (DECISIONS D124.) Rollback: supabase/rollbacks/0017_customer_labels_private_rollback.sql
 
 drop view customer_labels;
 create function customer_labels() returns table (id uuid, verified boolean, late_flag boolean, good_history boolean)
