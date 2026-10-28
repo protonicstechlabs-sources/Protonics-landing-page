@@ -1725,3 +1725,42 @@ describe('admin fixes (migration 0016): Whose on Money and History, Enable/Disab
       .toEqual({ resources_price: 300000, quoted_price: 1000000, agreed_price: 1000000 });
   });
 });
+
+describe('function rights (Security Advisor warnings, migration 0019)', () => {
+  const callable = async (role, definerOnly = false) => (await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and has_function_privilege($1, p.oid, 'execute') ${definerOnly ? 'and p.prosecdef' : ''}
+    order by 1`, [role])).rows.map((r) => r.proname);
+
+  it('every function has a fixed search_path', async () => {
+    const { rows } = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and not coalesce(array_to_string(p.proconfig, ',') like '%search_path=%', false)`);
+    expect(rows).toEqual([]);
+  });
+  it('trigger functions can only run as triggers', async () => {
+    const { rows } = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prorettype = 'trigger'::regtype
+        and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))`);
+    expect(rows).toEqual([]);
+  });
+  it('a visitor can call only the public reviews and the two checks inside the public tables’ policies', async () => {
+    expect(await callable('anon')).toEqual(['has_perm', 'is_live', 'public_reviews']);
+  });
+  it('signed-in users can call only what the admin, customer pages and policies use; each checks who is calling', async () => {
+    const definers = await callable('authenticated', true);
+    expect(definers).toEqual(['add_leads', 'analytics', 'begin_admin_login', 'begin_login', 'client_projects', 'convert_enquiry',
+      'customer_labels', 'delete_enquiry', 'employee_profile', 'finish_admin_login', 'finish_login', 'has_consent', 'has_perm',
+      'is_founder', 'is_staff', 'my_projects', 'privacy_request_done', 'project_team', 'public_reviews', 'report_data',
+      'reschedule_enquiry', 'restore_enquiry', 'scope_all', 'sees_client', 'sees_money', 'sees_project', 'verified_session']);
+    const { rows } = await db.query(`select proname, prosrc from pg_proc where proname = any($1) and proname <> 'public_reviews'`, [definers]);
+    const unchecked = rows.filter((r) => !/auth\.uid\(\)|auth\.jwt\(\)|has_perm\(|is_founder\(\)|is_staff\(\)|scope_all\(|sees_project\(|customer_ready\(\)|staff_session\(\)|finish_login\(\)/.test(r.prosrc));
+    expect(unchecked.map((r) => r.proname)).toEqual([]);
+    expect(await callable('authenticated')).toEqual([...definers, 'customer_ok', 'customer_ready', 'is_live', 'to_e164', 'used_method', 'valid_perms'].sort());
+  });
+  it('site images can’t be listed through the API (their public addresses still work)', async () => {
+    await db.query(`insert into storage.objects (bucket_id, name) values ('site-media', 'hero.jpg')`);
+    expect((await as('anon', `select name from storage.objects where bucket_id = 'site-media'`)).rows).toEqual([]);
+    expect((await as('customer', `select name from storage.objects where bucket_id = 'site-media'`)).rows).toEqual([]);
+    expect((await as('founder', `select name from storage.objects where bucket_id = 'site-media' and name = 'hero.jpg'`)).rows).toHaveLength(1);
+    expect((await db.query(`select public from storage.buckets where id = 'site-media'`)).rows).toEqual([{ public: true }]);
+  });
+});
