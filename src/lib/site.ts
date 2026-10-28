@@ -6,6 +6,8 @@ const whatsapp = (env.WHATSAPP_NUMBER || '919150204390').replace(/\D/g, '');
 export const site = {
   name: 'Protonics Tech Labs',
   tagline: 'Helping businesses grow through technology.',
+  // Sai's promise (DECISIONS D124), shown under the enquiry buttons and in the thank-you message.
+  replyWithin: '24 hours',
   // As published in the legal pages (DECISIONS D77). Shown in the footer and on Contact.
   owner: 'Sai Venkatesh Kumar Ganeshram',
   place: 'Chennai, Tamil Nadu, India',

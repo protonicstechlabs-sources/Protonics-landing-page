@@ -116,6 +116,7 @@ const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
           <a class="btn" href="/enquiry">Tell us about your project <Fragment set:html={arrow} /></a>
           {wa && <a class="btn btn--line" href={wa} target="_blank" rel="noopener"><Fragment set:html={waIcon} />Chat on WhatsApp<span class="sr-only"> (opens in a new tab)</span></a>}
         </div>
+        <p class="cta-note">We reply within {site.replyWithin}.</p>
       </div>
     )}
     <div class="foot wrap">

@@ -80,7 +80,7 @@ const wa = waLink();
   </fieldset>
 
   <div class="form-ok" data-ok hidden tabindex="-1">
-    <h3>Thanks! We’ll review this and contact you.</h3>
+    <h3>Thanks! We’ll review this and reply within {site.replyWithin}.</h3>
     <p class="muted">Ideas, scope and price are shared with you on WhatsApp after we talk.</p>
   </div>
 
@@ -90,6 +90,7 @@ const wa = waLink();
     <span class="help when-why" id="when-why" hidden>Choose a date and a time to continue.</span>
     <button class="btn" type="button" data-review aria-describedby="when-why">Review and send</button>
   </div>
+  <p class="cta-note form-reply">No login needed. We reply within {site.replyWithin}.</p>
 
   <!-- Confirm before sending (FR-204): a native modal dialog, so focus stays inside and Escape closes it. -->
   <dialog class="review" aria-labelledby="review-title">
@@ -282,6 +283,7 @@ const wa = waLink();
     $<HTMLElement>('.form-nav').hidden = true;
     $<HTMLElement>('.progress').hidden = true;
     $<HTMLElement>('.req-note').hidden = true;
+    $<HTMLElement>('.form-reply').hidden = true;
     const ok = $<HTMLElement>('[data-ok]');
     ok.hidden = false;
     ok.focus();
@@ -298,6 +300,7 @@ const wa = waLink();
   .svc-group { display: grid; gap: 6px; margin-top: 10px; }
   .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .form-reply { text-align: right; margin: -8px 0 0; max-width: none; }
   .form-nav { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; }
   .form-nav [data-back] { margin-right: auto; }
   .js .form-nav [data-review][hidden], .form-nav [hidden] { display: none; }

@@ -6,6 +6,7 @@ import { catalog, homeSections, reviews, work } from '../lib/db';
 import { previewOk } from '../lib/server';
 import { countify, safeLink } from '../lib/sections';
 import { stars } from '../lib/stars';
+import { site } from '../lib/site';
 
 // ?preview shows the staff draft, only with a valid preview cookie set from /admin (REQUIREMENTS §16).
 const preview = Astro.url.searchParams.has('preview') && (await previewOk(Astro.cookies.get('pv')?.value));
@@ -46,6 +47,7 @@ const labelName = { client: 'Client', verified: 'Verified user', public: 'Public
                 <a class="btn" href={enquiryHref}>{v.button || 'Tell us about your project'} <Fragment set:html={arrow} /></a>
                 <a class="btn btn--line" href="/services">See our services</a>
               </div>
+              <p class="cta-note">No login. We reply within {site.replyWithin}.</p>
             </div>
             <HeroCounter />
           </div>

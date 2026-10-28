@@ -203,6 +203,8 @@ h3 { font-size: var(--step-title); }
 .form-ok { display: grid; gap: 12px; padding: 24px 0; }
 .form-ok h3 { font-family: var(--font-display); font-weight: 600; font-size: var(--step-head); letter-spacing: -0.03em; }
 .form-nav { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* The reply promise under enquiry buttons (D124). */
+.cta-note { font-size: var(--step-small); font-weight: 600; color: var(--muted); }
 .stars { display: flex; gap: 2px; }
 .stars label { cursor: pointer; display: grid; place-items: center; width: 44px; height: 44px; color: var(--field-line); }
 .stars label svg { width: 32px; height: 32px; }
