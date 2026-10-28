@@ -179,8 +179,9 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 .stars:not(:hover) label:has(~ label input:checked), .stars:not(:hover) label:has(input:checked) { color: var(--accent); }
 
 /* ===== Reveal (content stays visible without JS and under reduced motion) =====
-   Page titles (h1) never wait for it: they're the largest thing on screen, so hiding them delayed LCP to 3.7 s on phones. */
-.js [data-reveal]:not(h1) {
+   Page titles (h1) and the paragraph right under them never wait for it: they're the largest thing on the first screen,
+   so hiding them delayed LCP to 3.7 s on phones. */
+.js [data-reveal]:not(h1, h1 + p) {
   opacity: 0; transform: translateY(24px);
   transition: opacity 700ms var(--ease-out), transform 700ms var(--ease-out);
   transition-delay: calc(var(--i, 0) * 75ms);
@@ -189,7 +190,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; line-height: 0.98; text-
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-  .js [data-reveal]:not(h1) { opacity: 1; transform: none; }
+  .js [data-reveal]:not(h1, h1 + p) { opacity: 1; transform: none; }
   @view-transition { navigation: none; }
 }
 
