@@ -1,7 +1,9 @@
 // Admin portal client. The database (row-level security + has_perm) is the lock; `can` below only hides
 // controls a person couldn't use anyway. Every change lands in audit_log through database triggers.
-import { arrived, sb as client, token } from './auth';
+import { sb as client, token } from './auth';
 import { captchaFailed, captchaToken } from './captcha';
+import { codeBox, coolDown } from './code-box';
+import { codeError } from '../lib/login-code';
 import { DEFAULT_SECTIONS, STYLES, emptyFields, validate, type Section } from '../lib/sections';
 import { fullReport } from '../lib/report';
 import { STATUS_CHOICES, SERVICE_TERMS, addMonths, finalAmount, inr, quote, isClosed, isDone, parsePaymentsCsv, progress, refundPlan, schedule, statusLabel, toPaise, trialEndsOn, type Terms } from '../lib/money';
@@ -128,41 +130,52 @@ function onSubmit(form: HTMLElement, fn: (f: Record<string, string>, form: HTMLF
 }
 const status = () => h('p', { class: 'muted', role: 'status' });
 
-// ===== Sign-in: password, then an emailed link or code (both checked by the database) =====
+// ===== Sign-in: password, then a 6-digit code emailed each time (both checked by the database, D7, D133) =====
 const view = (name: string) => document.querySelectorAll<HTMLElement>('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== name));
 let email = '';
-// Supabase's default email has a sign-in link, not a code. The link comes back here (/admin) with the session in
-// the address; that session counts as the emailed-code step and finishes the login (finish_admin_login).
-let fromLink = /access_token=/.test(arrived);
-let linkFailed = /error_code=|error=/.test(arrived);
+let sentAt = 0;
+// Each Supabase sign-in call carries a fresh "I am human" token once the captcha is on (DECISIONS D81).
+const human = () => captchaToken(q('[data-captcha]'));
+const sendCode = async () => sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, captchaToken: await human() } });
 
 function boot() {
+  const resend = q<HTMLButtonElement>('[data-resend]');
+  codeBox(q<HTMLInputElement>('#a-code'));
   onSubmit(q('[data-form="password"]'), async (f) => {
     email = f.email.trim();
-    // Each Supabase sign-in call carries a fresh "I am human" token once the captcha is on (DECISIONS D81).
-    const human = () => captchaToken(q('[data-captcha]'));
     const { error } = await sb.auth.signInWithPassword({ email, password: f.password, options: { captchaToken: await human() } });
     if (error) return msg(captchaFailed(error.message) ? 'Please complete the “I am human” check and try again.' : 'That email and password don’t match.');
+    // The password session stays until the code is verified (signing it out first broke login-security, a91dbaa).
+    // On its own it opens nothing: staff_session() needs the code step too.
     const { data: ok } = await sb.rpc('begin_admin_login');
-    await sb.auth.signOut({ scope: 'local' });
-    if (!ok) return msg('This account doesn’t have admin access.');
-    const { error: sent } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}/admin`, captchaToken: await human() } });
-    if (sent) return msg('We couldn’t send the code. Please wait a minute and try again.');
+    if (!ok) { await sb.auth.signOut({ scope: 'local' }); return msg('This account doesn’t have admin access.'); }
+    const { error: sent } = await sendCode();
+    if (sent) { await sb.auth.signOut({ scope: 'local' }); return msg('We couldn’t send the code. Please wait a minute and try again.'); }
+    sentAt = Date.now();
     q('[data-email]').textContent = email;
     view('code');
+    coolDown(resend);
     q('#a-code').focus();
+  });
+
+  resend.addEventListener('click', async () => {
+    const { error } = await sendCode();
+    if (error) return msg(captchaFailed(error.message) ? 'Please complete the “I am human” check and try again.' : 'Please wait a minute before asking for another code.');
+    sentAt = Date.now();
+    coolDown(resend);
+    msg('A new code is on its way. Only the newest code works.');
   });
 
   onSubmit(q('[data-form="code"]'), async (f) => {
     const { error } = await sb.auth.verifyOtp({ email, token: f.code.trim(), type: 'email' });
-    if (error) return msg('That code didn’t work. Check the latest email.');
+    if (error) return msg(codeError(error, sentAt));
     const { data: ok } = await sb.rpc('finish_admin_login');
     if (ok) return start();
     await sb.auth.signOut({ scope: 'local' });
     view('password');
     msg('That took longer than 10 minutes. Please start again.');
   });
-  q('[data-restart]').addEventListener('click', () => view('password'));
+  q('[data-restart]').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }); view('password'); });
   if (new URLSearchParams(location.search).has('reset')) { view('password'); msg('Your password is changed. Please sign in with the new one.'); }
   q('[data-logout]').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); });
   start();
@@ -170,21 +183,7 @@ function boot() {
 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
-  let { data: ok } = session ? await sb.rpc('is_staff') : { data: false };
-  if (session && !ok && fromLink) {
-    fromLink = false;
-    if ((await sb.rpc('finish_admin_login')).data) ok = (await sb.rpc('is_staff')).data;
-    if (!ok) {
-      await sb.auth.signOut({ scope: 'local' });
-      view('password');
-      return msg('That sign-in link took longer than 10 minutes, or a newer one was sent. Please sign in again.');
-    }
-  }
-  if (!ok && linkFailed) {
-    linkFailed = false;
-    view('password');
-    return msg('That sign-in link has expired or was already used. Please sign in again to get a new one.');
-  }
+  const { data: ok } = session ? await sb.rpc('is_staff') : { data: false };
   if (!ok) return view('password');
   me = (await sb.from('staff').select('*').eq('user_id', session!.user.id).single()).data;
   q('[data-who]').textContent = `${me.name} · ${ROLE[me.role]}`;

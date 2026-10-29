@@ -1,6 +1,7 @@
 // Forgot password (DECISIONS D83), with Supabase and Turnstile replaced by fakes.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '../src/pages/api/auth/forgot';
+import { POST as resetPost } from '../src/pages/api/auth/reset';
 import { POST as enquiryPost } from '../src/pages/api/enquiry';
 import { POST as reviewPost } from '../src/pages/api/review';
 import { POST as privacyPost } from '../src/pages/api/privacy/request';
@@ -31,10 +32,10 @@ const ask = async (fields) => {
 const recoverCall = () => calls.find((c) => c.url.includes('/auth/v1/recover'));
 
 describe('forgot password', () => {
-  it('asks Supabase for a reset link that returns to /reset-password', async () => {
+  it('asks Supabase to email a reset code, with no link back to the site (D133)', async () => {
     expect(await ask({ email: 'Leela@Example.com' })).toEqual({ status: 200, out: { ok: true } });
     expect(recoverCall().body.email).toBe('leela@example.com');
-    expect(new URL(recoverCall().url).searchParams.get('redirect_to')).toBe('https://protonics.test/reset-password');
+    expect(new URL(recoverCall().url).searchParams.get('redirect_to')).toBeNull();
   });
   it('answers the same for an unknown email and for one Supabase refuses to email again', async () => {
     const known = await ask({ email: 'known@example.com' });
@@ -69,7 +70,7 @@ describe('the password rule (sign-up and reset)', () => {
 
 describe('form endpoints refuse a body that is not a form (security pass, item 9)', () => {
   it('answers 400 with a plain message, before any other work', async () => {
-    for (const [path, handler] of [['enquiry', enquiryPost], ['review', reviewPost], ['privacy/request', privacyPost], ['auth/forgot', POST]]) {
+    for (const [path, handler] of [['enquiry', enquiryPost], ['review', reviewPost], ['privacy/request', privacyPost], ['auth/forgot', POST], ['auth/reset', resetPost]]) {
       for (const init of [{}, { body: '{}', headers: { 'content-type': 'application/json' } }, { body: 'x', headers: { 'content-type': 'multipart/form-data' } }]) {
         const res = await handler({ request: new Request(`https://protonics.test/api/${path}`, { method: 'POST', ...init }), url: new URL(`https://protonics.test/api/${path}`), locals: {} });
         expect([path, res.status, await res.json()]).toEqual([path, 400, { error: 'Please send the form again.' }]);

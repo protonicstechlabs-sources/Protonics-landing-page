@@ -1,6 +1,7 @@
 ---
 import Req from '../components/Req.astro';
-// Customer login (REQUIREMENTS §9): Google (when switched on, D75), or email + password verified with an emailed code.
+// Customer login (REQUIREMENTS §9): Google (when switched on, D75), or email + password verified with an emailed
+// 6-digit code (D7, D133). No email carries a link.
 // Login is only needed for waitlists and downloads.
 import Site from '../layouts/Site.astro';
 import Consent from '../components/Consent.astro';
@@ -53,9 +54,9 @@ const next = safeNext(Astro.url.searchParams.get('next'));
 
           <form data-view="otp" data-form="otp" novalidate hidden>
             <p class="req-note">Fields marked * are required</p>
-            <p>We’ve emailed a link to <strong data-email></strong>. Open it within 10 minutes to finish. If the email shows a code instead, enter it below.</p>
-            <div class="field"><label for="o-code">Code from the email <Req /></label><input id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}"></div>
-            <div class="row"><button class="btn" type="submit">Verify</button><button class="btn btn--quiet" type="button" data-resend>Send a new email</button></div>
+            <p>We’ve emailed a 6-digit code to <strong data-email></strong>. Enter it within 10 minutes.</p>
+            <div class="field"><label for="o-code">Code from the email <Req /></label><input id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}"></div>
+            <div class="row"><button class="btn" type="submit">Sign in</button><button class="btn btn--quiet" type="button" data-resend>Send a new code</button></div>
           </form>
 
           <form data-view="consent" data-form="consent" novalidate hidden>
@@ -79,23 +80,22 @@ const next = safeNext(Astro.url.searchParams.get('next'));
   import { arrived, sb } from '../scripts/auth';
   import { captchaFailed, captchaToken } from '../scripts/captcha';
   import { checkEmail, emailHint } from '../scripts/email-hint';
+  import { codeBox, coolDown } from '../scripts/code-box';
+  import { codeError } from '../lib/login-code';
   const root = document.querySelector<HTMLElement>('.auth');
   if (root && sb) {
     const signupEmail = root.querySelector<HTMLInputElement>('#s-email');
     if (signupEmail) emailHint(signupEmail);
-    // Supabase's default email has a sign-in link, not a code (DECISIONS D67). The link comes back to /login; where the
-    // visitor was heading is kept in this browser meanwhile, so the link itself stays a plain /login address.
-    const NEXT_KEY = 'protonics-login-next';
     // Set when the visitor ticks the Privacy Policy box before Google or sign-up, so the consent is recorded once the
     // login finishes (DECISIONS D70). The sign-up tick also travels in the account's details for other devices.
     const CONSENT_KEY = 'protonics-consent';
-    const linkBack = /access_token=/.test(arrived), linkFailed = /error_code=|error=/.test(arrived), fromSignup = /type=signup/.test(arrived);
-    const remembered = (() => { try { return localStorage.getItem(NEXT_KEY); } catch { return null; } })();
-    const next = (linkBack && remembered?.startsWith('/') && !remembered.startsWith('//') ? remembered : root.dataset.next) || '/';
-    const remember = () => { try { localStorage.setItem(NEXT_KEY, next); } catch {} };
-    const back = { emailRedirectTo: `${location.origin}/login` };
+    const googleFailed = /error_code=|error=/.test(arrived);
+    const next = root.dataset.next || '/';
     const msg = root.querySelector<HTMLElement>('[data-msg]')!;
+    const resendBtn = root.querySelector<HTMLButtonElement>('[data-resend]')!;
+    codeBox(root.querySelector<HTMLInputElement>('#o-code')!);
     let email = '';
+    let sentAt = 0;
     let mode: 'login' | 'signup' = 'login';
     const view = (name: string) => {
       root.querySelectorAll<HTMLElement>('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== name));
@@ -121,8 +121,10 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     const verified = async () => Boolean((await sb.rpc('customer_ok')).data);
     const askCode = (m: typeof mode) => {
       mode = m;
+      sentAt = Date.now();
       root.querySelector('[data-email]')!.textContent = email;
       view('otp');
+      coolDown(resendBtn);
     };
     const busy = async (form: HTMLFormElement, fn: () => Promise<void>) => {
       const b = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
@@ -134,14 +136,12 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     if (new URLSearchParams(location.search).has('logout')) {
       sb.auth.signOut().then(() => view('out'));
     } else {
-      // Back from Google, from the emailed link, or already fully signed in: return to where the visitor came from.
-      // A half-finished login (password but no code or link) is cleared so it can't look like a real one.
+      // Back from Google, or already fully signed in: return to where the visitor came from.
+      // A half-finished login (password but no code) is cleared so it can't look like a real one.
       sb.auth.getSession().then(async ({ data }) => {
-        if (!data.session) return linkFailed && fail('That link has expired or was already used. Please log in again to get a new one.');
+        if (!data.session) return googleFailed && fail('Google sign-in didn’t finish. Please try again.');
         if (await verified()) return finish();
-        if (linkBack && (await sb.rpc('finish_login')).data) return finish();
         await sb.auth.signOut({ scope: 'local' });
-        if (linkBack) fail(fromSignup ? 'Your email is verified. Please log in.' : 'That link took longer than 10 minutes, or a newer one was sent. Please log in again.');
       });
     }
 
@@ -158,8 +158,8 @@ const next = safeNext(Astro.url.searchParams.get('next'));
     // Each Supabase sign-in call carries a fresh "I am human" token once the captcha is on (DECISIONS D81).
     const human = () => captchaToken(root.querySelector<HTMLElement>('[data-captcha]')!);
     const HUMAN = 'Please complete the “I am human” check and try again.';
-    const sendLoginCode = async () => { remember(); return sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, ...back, captchaToken: await human() } }); };
-    const resendSignup = async () => { remember(); return sb.auth.resend({ type: 'signup', email, options: { ...back, captchaToken: await human() } }); };
+    const sendLoginCode = async () => sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, captchaToken: await human() } });
+    const resendSignup = async () => sb.auth.resend({ type: 'signup', email, options: { captchaToken: await human() } });
 
     root.querySelectorAll<HTMLFormElement>('[data-form]').forEach((form) => form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -185,15 +185,14 @@ const next = safeNext(Astro.url.searchParams.get('next'));
           email = f.email.trim();
           const checked = await checkEmail(email); // refuse addresses that can't receive mail (Admin v2 FR-103)
           if (checked.ok === false) return fail(checked.error ?? 'Enter a valid email address.');
-          remember();
           try { localStorage.setItem(CONSENT_KEY, 'signup'); } catch {}
-          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name, consent: true, adult: true }, ...back, captchaToken: await human() } });
+          const { error } = await sb.auth.signUp({ email, password: f.password, options: { data: { name: f.name, consent: true, adult: true }, captchaToken: await human() } });
           if (error) return fail(captchaFailed(error.message) ? HUMAN : error.message);
           return askCode('signup');
         }
         if (form.dataset.form === 'otp') {
           const { error } = await sb.auth.verifyOtp({ email, token: f.code.trim(), type: mode === 'signup' ? 'signup' : 'email' });
-          if (error) return fail('That code didn’t work. Check the latest email, or send a new code.');
+          if (error) return fail(codeError(error, sentAt));
           if ((await sb.rpc('finish_login')).data) return finish();
           await sb.auth.signOut({ scope: 'local' });
           view('start');
@@ -213,9 +212,12 @@ const next = safeNext(Astro.url.searchParams.get('next'));
       view('out');
       fail('Your account is deleted.');
     });
-    root.querySelector('[data-resend]')!.addEventListener('click', async () => {
+    resendBtn.addEventListener('click', async () => {
       const { error } = mode === 'signup' ? await resendSignup() : await sendLoginCode();
-      fail(error ? 'Please wait a minute before asking for another email.' : 'A new email is on its way.');
+      if (error) return fail(captchaFailed(error.message) ? HUMAN : 'Please wait a minute before asking for another code.');
+      sentAt = Date.now();
+      coolDown(resendBtn);
+      fail('A new code is on its way. Only the newest code works.');
     });
   }
 </script>
