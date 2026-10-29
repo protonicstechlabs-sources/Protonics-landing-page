@@ -61,7 +61,7 @@ export const NOT_A_FORM = () => json({ error: 'Please send the form again.' }, 4
 // reply for now (launch-ready, phase 3).
 export async function sendEmail(to: string | string[], subject: string, text: string, customer = false, optional = false) {
   const stop = optional && site.email ? '\n\nDon’t want emails like this? Reply with “unsubscribe” and we’ll stop.' : '';
-  const reply = customer && site.email ? { reply_to: site.email, text: `${text}\n\nQuestions? Reply to this email or write to ${site.email}.${stop}` } : { text };
+  const reply = customer && site.email ? { reply_to: site.email, text: `${text}\n\nQuestions? Write to ${site.email}.${stop}` } : { text };
   const unsubscribe = stop ? { headers: { 'List-Unsubscribe': `<mailto:${site.email}?subject=Unsubscribe>` } } : {};
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   const r = await fetch(RESEND_URL, {
