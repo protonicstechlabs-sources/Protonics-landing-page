@@ -2,6 +2,8 @@
 import { dialCode, toE164 } from './phone';
 import { z } from 'astro/zod';
 import { istToIso, meetingRange } from './meeting';
+import { cleanCode } from './login-code';
+import { passwordProblem } from './password';
 export { istToIso, meetingRange };
 
 const text = (max: number) => z.string().trim().max(max);
@@ -95,6 +97,16 @@ export function parseReview(form: FormData) {
 export function parseForgot(form: FormData) {
   const r = z.object({ email }).safeParse({ email: '', ...Object.fromEntries(form) });
   return r.success ? { ok: true as const, data: r.data } : { ok: false as const, errors: fieldErrors(r.error) };
+}
+
+// Password reset by code (DECISIONS D133): the email, the 6-digit code and the new password twice.
+export function parseReset(form: FormData) {
+  const f = { email: '', code: '', password: '', again: '', ...Object.fromEntries(form) } as Record<string, string>;
+  const r = z.object({ email, code: z.string().transform(cleanCode).pipe(z.string().length(6, 'Enter the 6-digit code from the email.')) }).safeParse(f);
+  const errors = r.success ? {} : fieldErrors(r.error);
+  const problem = passwordProblem(String(f.password), String(f.again));
+  if (problem) errors.password = problem;
+  return r.success && !problem ? { ok: true as const, data: { ...r.data, password: String(f.password) } } : { ok: false as const, errors };
 }
 
 export function parsePrivacyRequest(form: FormData) {

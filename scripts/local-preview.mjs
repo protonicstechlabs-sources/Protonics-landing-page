@@ -318,13 +318,11 @@ function session(u, amr, sessionId = randomUUID()) {
   return { access_token, token_type: 'bearer', expires_in: 3600, expires_at: iat + 3600, refresh_token, user: publicUser(u) };
 }
 
-function issueCode(email, type, redirectTo) {
+function issueCode(email, type) {
   const code = String(randomInt(0, 1e6)).padStart(6, '0');
   codes.set(email, { code, type, until: Date.now() + 10 * 60e3 });
-  // Like Supabase's default email: a link (which signs in and returns to redirect_to) as well as the code.
-  const kind = type === 'signup' || type === 'recovery' ? type : 'magiclink';
-  const link = `http://localhost:${PORT}/auth/v1/verify?token=${code}&type=${kind}&redirect_to=${encodeURIComponent(redirectTo || SITE)}`;
-  banner({ signup: 'SIGN-UP CODE (would be emailed)', recovery: 'PASSWORD RESET LINK (would be emailed)' }[kind] ?? 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`, `Link: ${link}`]);
+  // Like the live email templates (DECISIONS D133): the code only, no link.
+  banner({ signup: 'SIGN-UP CODE (would be emailed)', recovery: 'PASSWORD RESET CODE (would be emailed)' }[type] ?? 'LOGIN CODE (would be emailed)', [`To:   ${email}`, `Code: ${code}`]);
 }
 
 async function auth(req, claims, path, params, body) {
@@ -338,7 +336,7 @@ async function auth(req, claims, path, params, body) {
       u = (await db.query(`insert into auth.users (email, password_hash, user_metadata) values ($1, $2, $3) returning *`,
         [email, hash(body.password), JSON.stringify(body.data ?? {})])).rows[0];
     }
-    if (!u.email_confirmed_at) issueCode(email, 'signup', params.get('redirect_to'));
+    if (!u.email_confirmed_at) issueCode(email, 'signup');
     return { status: 200, body: publicUser(u) };
   }
   if (route === 'POST token' && params.get('grant_type') === 'password') {
@@ -366,12 +364,12 @@ async function auth(req, claims, path, params, body) {
   }
   if (route === 'POST otp') {
     if (!(await userBy('email', email))) throw authFail(422, 'otp_disabled', 'Signups not allowed for otp');
-    issueCode(email, 'email', params.get('redirect_to'));
+    issueCode(email, 'email');
     return { status: 200, body: {} };
   }
   if (route === 'POST verify') {
     const c = codes.get(email);
-    const type = body.type === 'signup' ? 'signup' : 'email';
+    const type = body.type === 'signup' || body.type === 'recovery' ? body.type : 'email';
     if (!c || c.code !== String(body.token ?? '').trim() || c.type !== type || Date.now() > c.until) {
       throw authFail(403, 'otp_expired', 'Token has expired or is invalid');
     }
@@ -380,12 +378,12 @@ async function auth(req, claims, path, params, body) {
     return { status: 200, body: session(u, [{ method: 'otp', timestamp: now() }]) };
   }
   if (route === 'POST recover') { // like Supabase: the same answer whether or not the email has an account
-    if (await userBy('email', email)) issueCode(email, 'recovery', params.get('redirect_to'));
+    if (await userBy('email', email)) issueCode(email, 'recovery');
     return { status: 200, body: {} };
   }
   if (route === 'POST resend') {
     const u = await userBy('email', email);
-    if (u && !u.email_confirmed_at) issueCode(email, 'signup', params.get('redirect_to'));
+    if (u && !u.email_confirmed_at) issueCode(email, 'signup');
     return { status: 200, body: {} };
   }
   if (path === 'user' && (req.method === 'GET' || req.method === 'PUT')) {
