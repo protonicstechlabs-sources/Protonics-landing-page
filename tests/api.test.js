@@ -50,7 +50,7 @@ describe('enquiry endpoint', () => {
     expect(emails[0].text).toMatch(/Thank you for reaching out to Protonics Tech Labs/);
     expect(emails[0].text).toMatch(/review it, then contact you/);
     expect(emails[0].reply_to).toBe('protonics.support@gmail.com');
-    expect(emails[0].text).toMatch(/Questions\? Reply to this email or write to protonics\.support@gmail\.com\.$/);
+    expect(emails[0].text).toMatch(/Questions\? Write to protonics\.support@gmail\.com\.$/);
   });
   it('an urgent enquiry also alerts the founders at once, with the details', async () => {
     const { emails } = await send({ urgent: 'on', description: 'Our booking bot stopped replying.' });
