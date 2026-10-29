@@ -1,8 +1,8 @@
 # Terms of Use
 
-**Last updated:** 22 October 2026
+**Last updated:** 29 October 2026
 
-These terms apply to your use of the Protonics Tech Labs website. The website is run by Sai Venkatesh Kumar Ganeshram, sole proprietor, trading as Protonics Tech Labs, Chennai, Tamil Nadu, India ("we", "us"). By using the website, you agree to these terms.
+These terms apply to your use of the Protonics Tech Labs website. The website is run by G Sai Venkatesh Kumar, sole proprietor, trading as Protonics Tech Labs, Chennai, Tamil Nadu, India ("we", "us"). By using the website, you agree to these terms.
 
 ## 1. What the website is for
 
