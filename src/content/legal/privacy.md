@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** [TO FILL: the date this version goes live]
+**Last updated:** 29 October 2026
 
 Protonics Tech Labs ("Protonics", "we", "us") helps businesses grow through technology. This policy explains what personal data we collect through our website and services, why we collect it, who we share it with, how long we keep it, and the choices and rights you have.
 
@@ -8,7 +8,7 @@ We wrote it in plain language. If anything is unclear, contact us using the deta
 
 ## 1. Who we are
 
-The website protonics.co.in is run by [TO FILL: owner's full legal name], trading as Protonics Tech Labs, [TO FILL: postal address, or city and state if the full address stays private], India. We are an online business with no public office; please contact us by email or WhatsApp (section 12).
+The website protonics.co.in is run by G Sai Venkatesh Kumar, sole proprietor, trading as Protonics Tech Labs, Chennai, Tamil Nadu, India. We are an online business with no public office; our full postal address is available on request by email. Please contact us by email or WhatsApp (section 12).
 
 For personal data you give us about yourself, we are the "Data Fiduciary" under India's Digital Personal Data Protection Act, 2023. This means we decide why and how that data is used.
 
@@ -42,7 +42,7 @@ We only collect what we need for the purposes in section 3.
 
 **From other people:** a client may give us personal data of their own customers or staff so that we can build or run a service for them, for example an AI agent or an automation. In that case we process the data on the client's instructions under our agreement with them. Section 9 explains more.
 
-**From our own contact lists:** we may add people we already know of as possible clients ("leads"), typed in by hand, imported from a spreadsheet (CSV or Excel) or copied from a Google Sheet. For each lead we keep the name, phone number, email address, business name, where we found the contact, and our notes. [TO FILL: where these lists come from, for example business cards, events or referrals; the legal basis for contacting them; how they are told we hold their details; and how they can ask to be removed.]
+**From our own contact lists:** we may add people we already know of as possible clients ("leads"), typed in by hand, imported from a spreadsheet (CSV or Excel) or copied from a Google Sheet. For each lead we keep the name, phone number, email address, business name, where we found the contact, and our notes. We only add business contact details that are publicly listed (for example on the business's website, Google Maps or a business directory) or that were given to us directly. We use them only to offer our services to that business. Our first message says who we are, where we found the details and how to opt out. To be removed, reply STOP on WhatsApp or email protonics.support@gmail.com; we delete the details within 7 days.
 
 ## 3. Why we use your data
 
@@ -78,7 +78,7 @@ We may also disclose personal data if the law, a court or a government authority
 
 ## 5. Transfers outside India
 
-Some of these providers store or process data on servers outside India, for example [TO FILL: the countries or regions, e.g. where Supabase and Resend store data]. We transfer data abroad only as permitted by Indian law, and not to any country the Government of India restricts.
+Some of these providers store or process data on servers outside India, including Japan (Resend), South Korea (Supabase), and other countries where our providers operate. We transfer data abroad only as permitted by Indian law, and not to any country the Government of India restricts.
 
 ## 6. How long we keep it
 
@@ -87,7 +87,7 @@ We keep personal data only as long as we need it for the purpose it was collecte
 | Data | How long we keep it |
 |---|---|
 | Enquiries that do not become projects | 12 months after the last contact |
-| Leads from our own contact lists | [TO FILL: how long, e.g. 12 months after the last contact] |
+| Leads from our own contact lists | 12 months after the last contact, or until you ask to be removed |
 | Accounts with no activity | 3 years after the last sign-in |
 | Waitlist records | Until the product is released and you have been told, or until you leave the waitlist |
 | Reviews | While the review is published, or until you ask us to remove it |
@@ -135,7 +135,7 @@ We may update this policy when our services or the law change. We will change th
 
 ## 12. Contact and grievance officer
 
-**Grievance Officer:** [TO FILL: full name]
+**Grievance Officer:** G Sai Venkatesh Kumar
 **Email:** protonics.support@gmail.com
 **WhatsApp:** +91 91502 04390
 
