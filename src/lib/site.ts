@@ -7,7 +7,7 @@ export const site = {
   name: 'Protonics Tech Labs',
   tagline: 'Helping businesses grow through technology.',
   // As published in the legal pages (DECISIONS D77). Shown in the footer and on Contact.
-  owner: 'Sai Venkatesh Kumar Ganeshram',
+  owner: 'G Sai Venkatesh Kumar',
   place: 'Chennai, Tamil Nadu, India',
   email: env.BUSINESS_EMAIL || 'protonics.support@gmail.com',
   whatsapp,

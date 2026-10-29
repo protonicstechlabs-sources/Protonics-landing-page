@@ -1,8 +1,8 @@
 # Refund and Cancellation Policy
 
-**Last updated:** 27 October 2026
+**Last updated:** 29 October 2026
 
-This policy explains how payments, trials, cancellations and refunds work for projects with Protonics Tech Labs, run by Sai Venkatesh Kumar Ganeshram, sole proprietor, Chennai, Tamil Nadu, India.
+This policy explains how payments, trials, cancellations and refunds work for projects with Protonics Tech Labs, run by G Sai Venkatesh Kumar, sole proprietor, Chennai, Tamil Nadu, India.
 
 Every project is agreed with you privately before work starts. **The terms in your written proposal or agreement come first.** This page explains our standard approach and applies wherever your agreement does not say otherwise.
 
