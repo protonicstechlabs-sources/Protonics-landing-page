@@ -1,4 +1,4 @@
-// Accessibility check with axe (WCAG 2.2 A/AA) on the homepage, /account, /contact and /login.
+// Accessibility check with axe (WCAG 2.2 A/AA) on the main public pages and /account, in the light and dark themes (D134).
 // Fails on any serious or critical violation. Uses the installed Chrome, so no browser download.
 // Run: npm run test:a11y            (the live site)
 //      A11Y_URL=http://localhost:4321 npm run test:a11y   (the local preview)
@@ -21,11 +21,12 @@ async function signedIn(page) {
   await page.route('**/rest/v1/waitlist**', (r) => r.fulfill({ json: [] }));
 }
 
-for (const [path, setup] of [['/', null], ['/account', signedIn], ['/contact', null], ['/login', null]]) {
-  test(`${path}: no serious or critical WCAG 2.2 AA violations`, async () => {
+const PAGES = [['/', null], ['/services', null], ['/enquiry', null], ['/account', signedIn], ['/contact', null], ['/login', null], ['/forgot-password', null]];
+for (const colorScheme of ['light', 'dark']) for (const [path, setup] of PAGES) {
+  test(`${path} (${colorScheme}): no serious or critical WCAG 2.2 AA violations`, async () => {
     const context = await browser.newContext();
     const page = await context.newPage();
-    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme });
     if (setup) await setup(page);
     await page.goto(BASE + path, { waitUntil: 'load' });
     await page.waitForTimeout(1500);
