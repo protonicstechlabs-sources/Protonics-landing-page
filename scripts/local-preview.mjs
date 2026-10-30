@@ -485,7 +485,9 @@ createServer(async (req, res) => {
   // instead of .dev.vars, so real keys added later are never mixed with these stand-in values.
   const vars = {
     SUPABASE_URL: `http://localhost:${PORT}`, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
-    LOCAL_MOCKS_URL: `http://localhost:${PORT}`, TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET: 'local-preview',
+    LOCAL_MOCKS_URL: `http://localhost:${PORT}`, TURNSTILE_SECRET: 'local-preview',
+    // Set LOCAL_TURNSTILE_SITE_KEY=1x00000000000000000000AA (Cloudflare's public always-pass test key) to see the widget.
+    TURNSTILE_SITE_KEY: process.env.LOCAL_TURNSTILE_SITE_KEY ?? '',
     RESEND_API_KEY: 'local-preview', EMAIL_FROM: 'Protonics <hello@localhost>', IP_HASH_SALT: 'local-preview',
     BUSINESS_EMAIL: '', WHATSAPP_NUMBER: '', SOCIAL_LINKS: '',
   };

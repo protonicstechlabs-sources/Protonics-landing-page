@@ -101,8 +101,6 @@ const wa = waLink();
     </div>
   </dialog>
 </form>
-{site.turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
-
 <script>
   import { apiForm } from '../scripts/api-form';
   import { emailHint } from '../scripts/email-hint';
@@ -111,6 +109,22 @@ const wa = waLink();
   const form = document.querySelector<HTMLFormElement>('form.enq')!;
   const $ = <T extends HTMLElement = HTMLInputElement>(s: string) => form.querySelector<T>(s)!;
   emailHint($('#f-email'));
+  // Turnstile (~200 KB) loads only after the page has loaded and once the form is near the screen or used, so it
+  // never delays the first paint (D134; it renders the .cf-turnstile box above when it arrives).
+  const loadTurnstile = () => {
+    if (document.querySelector('script[data-turnstile]')) return;
+    const s = Object.assign(document.createElement('script'), { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js', async: true });
+    s.dataset.turnstile = '';
+    document.head.append(s);
+  };
+  if (form.querySelector('.cf-turnstile')) {
+    const start = () => {
+      const io = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) { io.disconnect(); loadTurnstile(); } }, { rootMargin: '600px' });
+      io.observe(form);
+    };
+    form.addEventListener('focusin', loadTurnstile, { once: true });
+    if (document.readyState === 'complete') start(); else addEventListener('load', start, { once: true });
+  }
   const steps = [...form.querySelectorAll<HTMLFieldSetElement>('[data-step]')];
   const bars = form.querySelectorAll('.progress span');
   const back = $<HTMLButtonElement>('[data-back]'), next = $<HTMLButtonElement>('[data-next]'), review = $<HTMLButtonElement>('[data-review]');
