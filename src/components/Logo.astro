@@ -1,24 +1,11 @@
 ---
-// The Protonics logo (D134): atom mark plus the "PROTONICS" wordmark, drawn from public/brand/*.svg. Inline so the
-// wordmark takes the text colour (one file for both themes) and costs no extra request. `id` keeps the gradient ids
-// unique when the logo appears more than once on a page. `mark` draws the atom only.
-interface Props { id: string; mark?: boolean; class?: string }
-const { id, mark = false, class: cls } = Astro.props;
-const ring = (deg: number) => `<ellipse cx="50" cy="50" rx="45" ry="17" transform="rotate(${deg} 50 50)"/>`;
-const rings = ring(90) + ring(30) + ring(-30);
-const letters = [
-  [0, 'M0 20V0h12q4 0 4 4v2q0 4-4 4H0'], [26, 'M0 20V0h12q4 0 4 4v2q0 4-4 4H0m9 0 7 10'], [52, 'M6 0h6q6 0 6 6v8q0 6-6 6H6q-6 0-6-6V6q0-6 6-6z'],
-  [80, 'M0 0h16M8 0v20'], [106, 'M6 0h6q6 0 6 6v8q0 6-6 6H6q-6 0-6-6V6q0-6 6-6z'], [134, 'M0 20V0l16 20V0'], [160, 'M0 0v20'],
-  [170, 'M16 0H6Q0 0 0 6v8q0 6 6 6h10'], [196, 'M16 0H5Q0 0 0 5q0 5 5 5h6q5 0 5 5t-5 5H0'],
-] as const;
-const svg = `<defs>
-<linearGradient id="${id}s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f7f6"/><stop offset=".35" stop-color="#a7b3b0"/><stop offset=".6" stop-color="#e9eeec"/><stop offset="1" stop-color="#7e8c89"/></linearGradient>
-<radialGradient id="${id}c" cx=".38" cy=".34" r=".7"><stop offset="0" stop-color="#f2fbf8"/><stop offset=".45" stop-color="#9fcfc5"/><stop offset="1" stop-color="#2f6660"/></radialGradient>
-<clipPath id="${id}k"><circle cx="72" cy="31" r="9"/><circle cx="28" cy="69" r="9"/></clipPath></defs>
-<g fill="none" stroke-width="7" stroke="#3a4644">${rings}</g><g fill="none" stroke-width="4.6" stroke="url(#${id}s)">${rings}</g>
-<g fill="none" clip-path="url(#${id}k)"><g stroke-width="7" stroke="#3a4644">${ring(90)}</g><g stroke-width="4.6" stroke="url(#${id}s)">${ring(90)}</g></g>
-<circle cx="50" cy="50" r="18" fill="url(#${id}c)" stroke="#2b4f4a" stroke-width="1.2"/>
-<ellipse cx="44" cy="42.5" rx="6.5" ry="3.6" fill="#fff" opacity=".75" transform="rotate(-30 44 42.5)"/>
-${mark ? '' : `<g transform="translate(124 34) scale(1.6)" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">${letters.map(([x, d]) => `<path transform="translate(${x} 0)" d="${d}"/>`).join('')}</g>`}`;
+// The Protonics logo (D134): public/brand/protonics-horizontal-{dark,light}.svg as images, not inline SVG, so their
+// gradients add no layout or paint work to the page. CSS shows the one for the theme in use (see .logo in global.css).
+interface Props { class?: string; eager?: boolean }
+const { class: cls, eager = false } = Astro.props;
+const load = eager ? 'eager' : 'lazy';
 ---
-<svg class={cls} viewBox={mark ? '0 0 100 100' : '0 0 468 100'} role="img" aria-label="Protonics" set:html={svg} />
+<span class:list={['logo', cls]}>
+  <img class="logo-dark" src="/brand/protonics-horizontal-dark.svg" alt="Protonics" width="468" height="100" loading={load} decoding="async">
+  <img class="logo-light" src="/brand/protonics-horizontal-light.svg" alt="Protonics" width="468" height="100" loading={load} decoding="async">
+</span>

@@ -53,7 +53,7 @@ const wa = waLink(WA_HELLO);
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="bar">
-    <a class="brand" href="/"><Logo id="lh" class="brand-logo" /></a>
+    <a class="brand" href="/"><Logo class="brand-logo" eager /></a>
     <nav class="nav" aria-label="Main">
       {nav.map(([href, label]) => <a href={href} aria-current={here(href)}>{label}</a>)}
     </nav>
@@ -75,7 +75,7 @@ const wa = waLink(WA_HELLO);
 
   <div class="mobile-menu" id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" hidden>
     <div class="mobile-menu-top">
-      <span class="brand"><Logo id="lm" class="brand-logo" /></span>
+      <span class="brand"><Logo class="brand-logo logo--on-dark" /></span>
       <button class="icon-btn" id="menu-close" type="button" aria-label="Close menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
@@ -92,7 +92,7 @@ const wa = waLink(WA_HELLO);
   <main id="main"><slot /></main>
 
   <footer class="footer">
-    <Logo id="lf" class="foot-logo" />
+    <Logo class="foot-logo" />
     <div class="foot">
       <nav aria-labelledby="f-explore"><h2 class="foot-title" id="f-explore">Explore</h2>
         <ul>{nav.slice(0, 4).map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul></nav>
@@ -234,7 +234,8 @@ const wa = waLink(WA_HELLO);
 
   /* Bottom padding keeps the last footer row (Back to top) clear of the WhatsApp button (WCAG 2.4.11). */
   .footer { margin-top: var(--section); background: var(--surface); border-top: 1px solid var(--hairline); padding: 64px var(--margin) 96px; }
-  .foot-logo { display: block; width: min(100%, 360px); height: auto; padding: 0 8px; }
+  .foot-logo { width: min(100%, 360px); padding: 0 8px; }
+  .foot-logo img { width: 100%; height: auto; }
   .foot { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px var(--gap); margin-top: 56px; padding: 0 8px; }
   .foot > * { display: grid; gap: 6px; align-content: start; }
   .foot ul { display: grid; gap: 6px; }
