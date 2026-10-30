@@ -208,6 +208,7 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.025em; line-height: 1.02; text
   .board > * { grid-column: span 2 !important; grid-row: auto !important; }
   .board > .half { grid-column: span 1 !important; }
   .form fieldset { grid-template-columns: 1fr; }
+  .go-tile { min-height: 0; }
   .go-tile .go { display: none; }
   .go-tile :is(h2, h3) { padding-right: 0; }
 }

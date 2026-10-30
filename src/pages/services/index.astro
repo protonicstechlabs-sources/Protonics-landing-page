@@ -44,4 +44,6 @@ const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
   .ask { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: var(--band); color: var(--band-ink); text-decoration: none; min-height: 240px; transition: transform 250ms var(--ease-out); }
   .ask strong { font-size: var(--step-lead); letter-spacing: -0.02em; }
   .ask:hover { transform: translateY(-3px); }
+  /* Phones: cards only as tall as their text (D134). */
+  @media (max-width: 900px) { .lead, .ask { min-height: 0; } }
 </style>
