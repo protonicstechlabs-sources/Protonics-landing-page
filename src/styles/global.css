@@ -89,6 +89,17 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.025em; line-height: 1.02; text
 .skip:focus { top: 12px; }
 .prose { display: grid; gap: 1em; }
 
+/* ===== Logo (Logo.astro): the light-theme file has dark letters and the other way round ===== */
+.logo { display: inline-flex; }
+.logo img { height: 100%; width: auto; }
+.logo-dark { display: none; }
+:root[data-theme="dark"] .logo-dark, .logo--on-dark .logo-dark { display: block; }
+:root[data-theme="dark"] .logo-light, .logo--on-dark .logo-light { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-dark { display: block; }
+  :root:not([data-theme="light"]) .logo-light { display: none; }
+}
+
 /* ===== Buttons: pills. Main = sage fill; second = outline with a 3:1 edge (D134) ===== */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
