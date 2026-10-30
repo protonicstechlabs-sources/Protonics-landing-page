@@ -200,6 +200,7 @@ const wa = waLink(WA_HELLO);
   .bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 24px; padding: 12px calc(var(--margin) + 8px); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--hairline); }
   .brand { display: flex; align-items: center; min-height: 44px; text-decoration: none; }
   .brand-logo { height: 46px; width: auto; }
+  @media (max-width: 600px) { .brand-logo { height: 34px; } .bar { gap: 12px; } }
   .theme-btn { display: inline-flex; gap: 2px; padding: 3px; height: 44px; border: 1px solid var(--line); border-radius: 999px; background: transparent; cursor: pointer; }
   .theme-btn span { display: grid; place-items: center; width: 36px; border-radius: 999px; color: var(--muted); transition: background-color 200ms, color 200ms; }
   .theme-btn svg { width: 18px; height: 18px; }
