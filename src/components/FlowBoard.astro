@@ -2,7 +2,7 @@
 // The subtle AI-workflow illustration (REQUIREMENTS §4): a small business's messages arrive as "New"
 // and rise up the board as an agent handles them. Every row is labelled as an example.
 ---
-<div class="tile flow" data-ui data-reveal style="--i:1" aria-labelledby="flow-title">
+<div class="tile flow" data-ui data-reveal style="--i:1" role="group" aria-labelledby="flow-title">
   <div class="flow-top">
     <p class="flow-title" id="flow-title">A day of messages, handled</p>
     <div class="seg" role="group" aria-label="Choose a business type">
@@ -11,7 +11,9 @@
       <button type="button" aria-pressed="false" data-biz="startup">Startup</button>
     </div>
   </div>
-  <div class="rows" id="rows"></div>
+  <!-- The moving rows are a demo: hidden from screen readers, which get the same messages once as a plain list. -->
+  <div class="rows" id="rows" aria-hidden="true"></div>
+  <ul class="sr-only" id="rows-sr"></ul>
   <p class="flow-caption" id="flow-caption">Example only: how an AI agent could handle a restaurant’s messages. It answers the routine ones and passes the rest to you.</p>
 </div>
 
@@ -45,8 +47,9 @@
   };
   const LABEL: Record<string, string> = { new: 'New', ok: 'Answered', you: 'For you' };
   const NAME: Record<string, string> = { restaurant: 'a restaurant', shop: 'a shop', startup: 'a startup' };
-  const ROW = 64, VISIBLE = 5;
+  const GAP = 4, VISIBLE = 5;
   const box = document.getElementById('rows')!;
+  const srList = document.getElementById('rows-sr')!;
   const caption = document.getElementById('flow-caption')!;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let biz = 'restaurant', cursor = 0, rows: Row[] = [], visible = true;
@@ -66,33 +69,42 @@
     status(el, s);
     return el;
   };
-  const place = () => rows.forEach((el, i) => (el.style.transform = `translateY(${i * ROW}px)`));
+  // Rows wrap on narrow screens, so they are stacked by their real heights. The board is as tall as the five tallest
+  // rows of this business, so it never changes height while the rows move.
+  const place = () => { let y = 0; rows.forEach((el) => { el.style.transform = `translateY(${y}px)`; y += el.offsetHeight + GAP; }); };
+  let width = 0;
   const fill = () => {
     const list = DATA[biz];
-    box.replaceChildren();
+    const all = list.map((it) => make(it, it[2]));
+    box.replaceChildren(...all);
+    const tallest = all.map((el) => el.offsetHeight).sort((a, b) => b - a).slice(0, VISIBLE);
+    box.style.height = `${tallest.reduce((a, h) => a + h + GAP, -GAP)}px`;
+    width = box.clientWidth;
     rows = list.slice(0, VISIBLE).map((it, i) => make(it, i === VISIBLE - 1 ? 'new' : it[2]));
-    rows.forEach((r) => box.append(r));
+    box.replaceChildren(...rows);
     cursor = VISIBLE;
     place();
+    srList.replaceChildren(...list.map(([msg, meta, s]) => Object.assign(document.createElement('li'), { textContent: `“${msg}” ${meta}. ${LABEL[s]}.` })));
     caption.textContent = `Example only: how an AI agent could handle ${NAME[biz]}’s messages. It answers the routine ones and passes the rest to you.`;
   };
   const step = () => {
-    if (!visible) return;
+    if (!visible || document.documentElement.classList.contains('paused')) return;
     const bottom = rows[rows.length - 1];
     status(bottom, bottom.final!);
     setTimeout(() => {
       const list = DATA[biz];
       const incoming = make(list[cursor++ % list.length], 'new');
-      incoming.style.transform = `translateY(${VISIBLE * ROW}px)`;
+      incoming.style.transform = `translateY(${box.offsetHeight}px)`;
       box.append(incoming);
       const leaving = rows.shift()!;
-      leaving.style.transform = `translateY(${-ROW}px)`;
+      leaving.style.transform = `translateY(${-leaving.offsetHeight - GAP}px)`;
       setTimeout(() => leaving.remove(), 800);
       rows.push(incoming);
       requestAnimationFrame(() => requestAnimationFrame(() => place()));
     }, 900);
   };
   fill();
+  addEventListener('resize', () => { if (box.clientWidth !== width) fill(); });
   if (!reduce) {
     setInterval(step, 2600);
     new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(box);
@@ -115,10 +127,10 @@
   .seg button { border: 0; background: transparent; color: var(--band-muted); padding: 8px 14px; border-radius: 999px; cursor: pointer; font-size: var(--step-small); font-weight: 500; min-height: 36px; transition: background-color 200ms, color 200ms; }
   .seg button[aria-pressed="true"] { background: var(--band-ink); color: var(--band); }
   .seg button:hover:not([aria-pressed="true"]) { color: var(--band-ink); }
-  .rows { position: relative; flex: 1; min-height: 316px; overflow: hidden; }
-  .row { position: absolute; inset: 0 0 auto; height: 60px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 0 8px 0 16px; background: var(--band-row); transition: transform 800ms var(--ease-out); will-change: transform; }
+  .rows { position: relative; min-height: 316px; overflow: hidden; }
+  .row { position: absolute; inset: 0 0 auto; min-height: 60px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: var(--band-row); transition: transform 800ms var(--ease-out); will-change: transform; }
   .row-text { min-width: 0; }
-  .row-msg, .row-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-msg, .row-meta { display: block; overflow-wrap: anywhere; }
   .row-msg { font-weight: 500; }
   .row-meta { font-size: var(--step-small); color: var(--band-muted); color: color-mix(in srgb, var(--band-muted), var(--band-ink) 30%); }
   .status { font-size: var(--step-small); font-weight: 500; padding: 6px 10px; min-width: 92px; text-align: center; transition: background-color 400ms, color 400ms; }
