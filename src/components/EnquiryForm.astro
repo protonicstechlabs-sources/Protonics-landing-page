@@ -26,7 +26,7 @@ const wa = waLink();
     <div class="field"><label for="f-email">Email <Req /></label><input id="f-email" name="email" type="email" autocomplete="email" spellcheck="false" required maxlength="254"></div>
     <div class="field"><label for="f-phone">Phone <Req /></label>
       <div class="phone">
-        <select name="phone_cc" aria-label="Country code">{COUNTRIES.map(([iso, name, code]) => <option value={iso} selected={iso === 'IN'}>{name} (+{code})</option>)}</select>
+        <select name="phone_cc" aria-label="Country code" autocomplete="tel-country-code">{COUNTRIES.map(([iso, name, code]) => <option value={iso} selected={iso === 'IN'}>{name} (+{code})</option>)}</select>
         <input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" required maxlength="20">
       </div>
     </div>
