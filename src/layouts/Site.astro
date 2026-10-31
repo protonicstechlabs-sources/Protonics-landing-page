@@ -39,6 +39,7 @@ const wa = waLink(WA_HELLO);
   {site.bingVerification && <meta name="msvalidate.01" content={site.bingVerification}>}
   {!noindex && <link rel="canonical" href={new URL(path, Astro.url.origin)}>}
   {[...(path === '/' ? [orgSchema(Astro.url.origin), websiteSchema(Astro.url.origin)] : []), ...schema].map((s) => <script type="application/ld+json" set:html={JSON.stringify(s).replace(/</g, '\\u003c')} />)}
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   {site.supabaseUrl && <meta name="supabase" content={`${site.supabaseUrl}|${site.supabaseAnonKey}`}>}
@@ -106,7 +107,7 @@ const wa = waLink(WA_HELLO);
           {wa && <li><a href={wa} target="_blank" rel="noopener">WhatsApp<span class="sr-only"> (opens in a new tab)</span><svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a></li>}
           {site.social.map((s) => <li><a href={s} rel="me">{new URL(s).hostname.replace('www.', '')}</a></li>)}
         </ul></nav>
-      <div aria-labelledby="f-about" role="group"><h2 class="foot-title" id="f-about">Protonics Tech Labs</h2><p>{site.tagline}</p><p class="muted">Run by {site.owner}, sole proprietor. {site.place}.</p></div>
+      <div aria-labelledby="f-about" role="group"><h2 class="foot-title" id="f-about">Protonics Tech Labs</h2><p>{site.tagline}</p><p class="muted">Founded and run by {site.owner}. Based in {site.place}.</p></div>
     </div>
     <div class="copy"><span>© {new Date().getFullYear()} Protonics Tech Labs</span><a href="#main">Back to top</a></div>
   </footer>

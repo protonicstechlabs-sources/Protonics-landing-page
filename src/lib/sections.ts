@@ -69,7 +69,7 @@ export const DEFAULT_SECTIONS: Section[] = [
   { id: 'work', style: 'work', visible: true, fields: { title: 'Our work' } },
   { id: 'reviews', style: 'reviews', visible: true, fields: {
     title: 'Reviews', cta: 'Worked with us or used something we built? Tell others how it went. No login needed.', button: 'Write a review' } },
-  { id: 'marquee', style: 'marquee', visible: true, fields: { text: 'Tell us about your project' } },
+  { id: 'marquee', style: 'marquee', visible: true, fields: { text: 'Have a project in mind? Let’s talk.' } },
   { id: 'enquiry', style: 'enquiry', visible: true, fields: {
     title: 'Tell us about your project', text: 'Three short steps. No login. We’ll review it and contact you.',
     notes: ['Calls need at least 24 hours’ notice.', 'In-person meetings need 36 hours’ notice, Chennai only.', 'Your requested time is confirmed by us personally.'],
