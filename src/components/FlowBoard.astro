@@ -103,13 +103,18 @@
       requestAnimationFrame(() => requestAnimationFrame(() => place()));
     }, 900);
   };
-  fill();
-  addEventListener('resize', () => { if (box.clientWidth !== width) fill(); });
-  if (!reduce) {
-    setInterval(step, 2600);
-    new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(box);
-    document.addEventListener('visibilitychange', () => (visible = !document.hidden));
-  }
+  // Starts after the page has loaded: measuring the rows is layout work that would otherwise delay the first paint
+  // of the headline (its space is already reserved by .rows min-height).
+  const start = () => {
+    fill();
+    addEventListener('resize', () => { if (box.clientWidth !== width) fill(); });
+    if (!reduce) {
+      setInterval(step, 2600);
+      new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(box);
+      document.addEventListener('visibilitychange', () => (visible = !document.hidden));
+    }
+  };
+  if (document.readyState === 'complete') start(); else addEventListener('load', start, { once: true });
   document.querySelectorAll<HTMLButtonElement>('.seg button').forEach((b, _, all) =>
     b.addEventListener('click', () => {
       all.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
